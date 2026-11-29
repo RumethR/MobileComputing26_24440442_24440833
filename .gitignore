@@ -1,0 +1,14 @@
+# secrets: never commit these
+client_secret*.json
+credentials.json
+token.json
+*.pem
+*.key
+
+# runtime data
+storage/
+
+# OS / IDE junk
+.DS_Store
+Thumbs.db
+.idea/
