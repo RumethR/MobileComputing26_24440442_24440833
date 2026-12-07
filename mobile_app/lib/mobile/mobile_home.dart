@@ -5,9 +5,13 @@ class MobileHome extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      body: Center(
-        child: Text('Mobile client - To be implemented'),
+    return MaterialApp(
+      title: "Photo Bridge",
+      home: Scaffold(
+        appBar: AppBar(title: const Text("Photo Bridge Dashboard")),
+        body: const Center(
+          child: Text("Mobile client - To be implemented"),
+        ),
       ),
     );
   }
