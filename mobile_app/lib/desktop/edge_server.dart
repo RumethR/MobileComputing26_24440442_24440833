@@ -8,14 +8,20 @@ import 'package:path/path.dart' as p;
 import '../core/protocol.dart';
 
 class EdgeServer {
-  EdgeServer({required this.storageDir, required this.resultsDir});
+  EdgeServer({
+    required this.storageDir,
+    required this.resultsDir,
+    this.pairingToken, // null = pairing not required (stub for v0.1)
+  });
 
   final String storageDir;
   final String resultsDir;
-  HttpServer? _server;
+  final String? pairingToken;
 
-  /// UI can listen to this to show received files.
-  final void Function(String message)? onLog = null;
+  HttpServer? _server;
+  Future<void> _logQueue = Future.value(); // serialises CSV writes
+
+  static final _idPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
   bool get running => _server != null;
 
@@ -33,23 +39,62 @@ class EdgeServer {
 
   Future<void> _handle(HttpRequest req) async {
     try {
-      if (req.method == 'POST' && req.uri.path == Protocol.photosPath) {
+      final path = req.uri.path;
+
+      if (req.method == 'GET' && path == Protocol.healthPath) {
+        await _json(req.response, HttpStatus.ok,
+            {'status': 'ok', 'version': Protocol.version, 'tls': false});
+        return;
+      }
+
+      if (pairingToken != null &&
+          req.headers.value(Protocol.hPairingToken) != pairingToken) {
+        await _error(req.response, HttpStatus.unauthorized, 'UNAUTHORIZED',
+            'Pairing token missing or wrong');
+        return;
+      }
+
+      if (req.method == 'POST' && path == Protocol.photosPath) {
         await _handleUpload(req);
       } else {
-        await _json(req.response, HttpStatus.notFound, {'error': 'not found'});
+        await _error(
+            req.response, HttpStatus.notFound, 'NOT_FOUND', 'Unknown path');
       }
     } catch (e) {
-      await _json(req.response, HttpStatus.internalServerError, {'error': '$e'});
+      try {
+        await _error(
+            req.response, HttpStatus.internalServerError, 'SERVER_ERROR', '$e');
+      } catch (_) {}
     }
   }
 
   Future<void> _handleUpload(HttpRequest req) async {
-    final id = req.headers.value(Protocol.hRequestId) ??
-        DateTime.now().microsecondsSinceEpoch.toString();
-    // basename strips any path the client might send
-    final name = p.basename(req.headers.value(Protocol.hFilename) ?? '$id.bin');
-    final expected = req.headers.value(Protocol.hSha256)?.toLowerCase();
     final started = DateTime.now().toUtc();
+
+    final id = req.headers.value(Protocol.hRequestId);
+    final rawName = req.headers.value(Protocol.hFilename);
+    final expected = req.headers.value(Protocol.hSha256)?.toLowerCase();
+
+    if (id == null || rawName == null || expected == null) {
+      await _error(req.response, HttpStatus.badRequest, 'BAD_REQUEST',
+          'X-Request-Id, X-Filename and X-Sha256 headers are required');
+      return;
+    }
+    if (!_idPattern.hasMatch(id)) {
+      await _error(req.response, HttpStatus.badRequest, 'BAD_REQUEST',
+          'X-Request-Id must be 1-64 characters: letters, digits, - or _');
+      return;
+    }
+
+    // Keep only the base name and drop characters Windows does not allow.
+    var name = rawName.split(RegExp(r'[\\/]')).last
+        .replaceAll(RegExp(r'[:*?"<>|]'), '_')
+        .trim();
+    if (name.isEmpty || name == '.' || name == '..') {
+      await _error(req.response, HttpStatus.badRequest, 'BAD_REQUEST',
+          'Invalid X-Filename');
+      return;
+    }
 
     final tmp = File(p.join(storageDir, '$id.part'));
     final sink = tmp.openWrite();
@@ -57,16 +102,27 @@ class EdgeServer {
     final digestIn = sha256.startChunkedConversion(digestOut);
     var bytes = 0;
 
-    await for (final chunk in req) {
-      digestIn.add(chunk);
-      sink.add(chunk);
-      bytes += chunk.length;
+    try {
+      await for (final chunk in req) {
+        digestIn.add(chunk);
+        sink.add(chunk);
+        bytes += chunk.length;
+      }
+    } catch (_) {
+      // Connection dropped mid-upload: never keep a partial file as a photo.
+      try {
+        await sink.close();
+      } catch (_) {}
+      if (await tmp.exists()) await tmp.delete();
+      _log(id, name, bytes, started, DateTime.now().toUtc(), false);
+      return;
     }
+
     digestIn.close();
     await sink.close();
 
     final actual = digestOut.events.single.toString();
-    final ok = expected == null || expected == actual;
+    final ok = expected == actual;
     final ended = DateTime.now().toUtc();
 
     if (ok) {
@@ -77,17 +133,53 @@ class EdgeServer {
       await tmp.delete();
     }
 
-    await File(p.join(resultsDir, 'server_log.csv')).writeAsString(
-      '$id,$name,$bytes,${started.toIso8601String()},${ended.toIso8601String()},$ok\n',
-      mode: FileMode.append,
-    );
+    _log(id, name, bytes, started, ended, ok);
 
-    await _json(
-      req.response,
-      ok ? HttpStatus.created : HttpStatus.unprocessableEntity,
-      {'bytes': bytes, 'sha256': actual, 'verified': ok},
-    );
+    if (ok) {
+      await _json(req.response, HttpStatus.created, {
+        'bytes': bytes,
+        'sha256': actual,
+        'verified': true,
+        'duplicate': false,
+      });
+    } else {
+      await _json(req.response, HttpStatus.unprocessableEntity, {
+        'error': 'SHA-256 of received bytes does not match X-Sha256',
+        'code': 'HASH_MISMATCH',
+        'bytes': bytes,
+        'sha256': actual,
+        'verified': false,
+      });
+    }
   }
+
+  // --- CSV metrics log -----------------------------------------------------
+
+  void _log(String id, String name, int bytes, DateTime start, DateTime end,
+      bool ok) {
+    _logQueue = _logQueue.then((_) async {
+      final f = File(p.join(resultsDir, 'server_log.csv'));
+      if (!await f.exists()) {
+        await f.writeAsString(
+            'request_id,upload_id,filename,bytes,started_utc,ended_utc,verified,tls\n');
+      }
+      await f.writeAsString(
+        '$id,,${_csv(name)},$bytes,${start.toIso8601String()},'
+        '${end.toIso8601String()},$ok,false\n',
+        mode: FileMode.append,
+      );
+    }).catchError((_) {});
+  }
+
+  String _csv(String s) => (s.contains(',') || s.contains('"'))
+      ? '"${s.replaceAll('"', '""')}"'
+      : s;
+
+  // --- Responses -----------------------------------------------------------
+
+  Future<void> _error(
+      HttpResponse res, int status, String code, String message) =>
+      _json(res, status, {'error': message, 'code': code});
 
   Future<void> _json(HttpResponse res, int status, Object body) async {
     res.statusCode = status;
