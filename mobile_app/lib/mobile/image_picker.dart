@@ -34,63 +34,21 @@ class _ImagePickerState extends State<ImagePickerPage> {
 
   final ImagePicker _picker = ImagePicker();
 
-  Future<void> _onImageButtonPressed(
-    ImageSource source, {
+  Future<void> _onImageButtonPressed({
     required BuildContext context,
     bool allowMultiple = true,
     bool isMedia = true,
   }) async {
     if (context.mounted) {
-      if (isVideo) {
-        final List<XFile> files;
-        if (allowMultiple) {
-          files = await _picker.pickMultiVideo();
-        } else {
-          final XFile? file = await _picker.pickVideo(
-            source: source,
-            maxDuration: const Duration(seconds: 10),
-          );
-          files = <XFile>[if (file != null) file];
-        }
-      } else if (allowMultiple) {
-        try {
-          final List<XFile> pickedFileList = isMedia
-              ? await _picker.pickMultipleMedia()
-              : await _picker.pickMultiImage();
-          setState(() {
-            _mediaFileList = pickedFileList;
-          });
-        } catch (e) {
-          setState(() {
-            _pickImageError = e;
-          });
-        }
-      } else if (isMedia) {
-        try {
-          final pickedFileList = <XFile>[];
-          final XFile? media = await _picker.pickMedia();
-          if (media != null) {
-            pickedFileList.add(media);
-            setState(() {
-              _mediaFileList = pickedFileList;
-            });
-          }
-        } catch (e) {
-          setState(() {
-            _pickImageError = e;
-          });
-        }
-      } else {
-        try {
-          final XFile? pickedFile = await _picker.pickImage(source: source);
-          setState(() {
-            _setImageFileListFromFile(pickedFile);
-          });
-        } catch (e) {
-          setState(() {
-            _pickImageError = e;
-          });
-        }
+      try {
+        final List<XFile> pickedFileList = await _picker.pickMultipleMedia();
+        setState(() {
+          _mediaFileList = pickedFileList;
+        });
+      } catch (e) {
+        setState(() {
+          _pickImageError = e;
+        });
       }
     }
   }
@@ -118,19 +76,7 @@ class _ImagePickerState extends State<ImagePickerPage> {
           itemBuilder: (BuildContext context, int index) {
             return Semantics(
               label: 'image_picker_example_picked_image',
-              child: Image.file(
-                File(_mediaFileList![index].path),
-                errorBuilder:
-                    (
-                      BuildContext context,
-                      Object error,
-                      StackTrace? stackTrace,
-                    ) {
-                      return const Center(
-                        child: Text('This image type is not supported'),
-                      );
-                    },
-              ),
+              child: Text("Selected Fie: ${_mediaFileList![index].name}", style: TextStyle(overflow: .clip))
             );
           },
           itemCount: _mediaFileList!.length,
@@ -218,7 +164,7 @@ class _ImagePickerState extends State<ImagePickerPage> {
             child: FloatingActionButton(
               onPressed: () {
                 isVideo = false;
-                _onImageButtonPressed(ImageSource.gallery, context: context);
+                _onImageButtonPressed(context: context);
               },
               heroTag: 'image0',
               tooltip: 'Pick image from gallery',
@@ -231,7 +177,6 @@ class _ImagePickerState extends State<ImagePickerPage> {
               onPressed: () {
                 isVideo = false;
                 _onImageButtonPressed(
-                  ImageSource.gallery,
                   context: context,
                   allowMultiple: true,
                 );
@@ -247,7 +192,6 @@ class _ImagePickerState extends State<ImagePickerPage> {
               onPressed: () {
                 isVideo = false;
                 _onImageButtonPressed(
-                  ImageSource.gallery,
                   context: context,
                   isMedia: true,
                 );
@@ -263,7 +207,6 @@ class _ImagePickerState extends State<ImagePickerPage> {
               onPressed: () {
                 isVideo = false;
                 _onImageButtonPressed(
-                  ImageSource.gallery,
                   context: context,
                   allowMultiple: true,
                   isMedia: true,
@@ -280,7 +223,7 @@ class _ImagePickerState extends State<ImagePickerPage> {
               backgroundColor: Colors.red,
               onPressed: () {
                 isVideo = true;
-                _onImageButtonPressed(ImageSource.gallery, context: context);
+                _onImageButtonPressed(context: context);
               },
               heroTag: 'video',
               tooltip: 'Pick video from gallery',
@@ -294,7 +237,6 @@ class _ImagePickerState extends State<ImagePickerPage> {
               onPressed: () {
                 isVideo = true;
                 _onImageButtonPressed(
-                  ImageSource.gallery,
                   context: context,
                   allowMultiple: true,
                 );
