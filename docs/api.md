@@ -10,7 +10,7 @@ Base URL: `http(s)://<edge-node-lan-ip>:5000`
 - Timestamps are ISO 8601 in UTC.
 - JSON responses use `Content-Type: application/json`.
 - Header names are case-insensitive.
-- Photo bytes are always the original file, never re-encoded.
+- "Photo" in this contract means any media file, photo or video. File bytes are always the original file, never re-encoded or transcoded.
 - Filenames are treated as a base name only; any path is stripped by the server.
 
 ## Common headers
@@ -48,10 +48,10 @@ Response `200`:
 
 ### POST /v1/photos
 
-Upload a whole photo in one request.
+Upload a whole photo or video in one request. The path is still `/v1/photos`, but it accepts any media file. Meant for small files; large files (most videos) use the chunked upload below, so a dropped connection does not restart the whole file.
 
 Headers: `X-Request-Id`, `X-Filename`, `X-Sha256`
-Body: raw photo bytes.
+Body: raw file bytes.
 
 | Status | Body |
 |--------|------|
@@ -123,14 +123,30 @@ Finish the upload. The server assembles the chunks, verifies the SHA-256 supplie
 The edge node appends one row per completed or failed transfer to `server_log.csv`:
 
 ```
-request_id,upload_id,filename,bytes,started_utc,ended_utc,verified,tls
+request_id,upload_id,filename,bytes,chunk_size,started_utc,ended_utc,verified,tls
 ```
 
-`upload_id` is empty for single-file uploads. The phone writes its own CSV with the same `request_id` values so the two can be merged.
+`upload_id` and `chunk_size` are empty for single-file uploads (`POST /v1/photos`), so the row also shows which upload path was used. `chunk_size` comes from the `POST /v1/uploads` body.
+
+## Phone metrics log
+
+The phone appends one row per file to its own `client_log.csv`, using the same `request_id` values so the two logs can be merged:
+
+```
+request_id,filename,bytes,mode,chunk_size,parallel,started_utc,ended_utc,result,bytes_sent
+```
+
+| Column | Meaning |
+|--------|---------|
+| `mode` | Upload mode setting in use: `auto`, `whole` or `chunked` |
+| `chunk_size` | Chunk size setting in bytes (empty if this file was sent whole) |
+| `parallel` | Parallel files setting: 1, 2 or 4 |
+| `result` | `ok`, `duplicate`, `hash_mismatch` or `failed` |
+| `bytes_sent` | Bytes actually sent for this file, including anything sent again after a resume or restart. `bytes_sent - bytes` is the bytes sent twice (M3) |
 
 ## Open points for Analysis
 
 1. Parallel uploads: one connection per file, chunks of one file in order (as written above).
-2. Which files use `POST /v1/photos` and which use chunked upload (for example, a size threshold).
+2. Which files use `POST /v1/photos` and which use chunked upload. Proposal: a phone setting (see `architecture.md`, Transfer settings). In Auto, send whole below 8 MB and in chunks at 8 MB and above, which puts most videos on the chunked path. Always whole and Always chunked force one path; M1 uses Always chunked so chunk sizes can be compared.
 3. How the phone trusts the self-signed certificate on iOS 15 when TLS is on.
-4. Whether the phone can read original photo bytes (with EXIF) from the library on iOS 15 without re-encoding.
+4. Whether the phone can read original bytes from the library on iOS 15 without re-encoding: photos with EXIF, and videos without transcoding.

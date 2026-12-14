@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:photo_bridge/mobile/image_picker.dart';
 
 class MobileHome extends StatelessWidget {
   const MobileHome({super.key});
@@ -7,12 +8,11 @@ class MobileHome extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: "Photo Bridge",
-      home: Scaffold(
-        appBar: AppBar(title: const Text("Photo Bridge Dashboard")),
-        body: const Center(
-          child: Text("Mobile client - To be implemented"),
-        ),
+      theme: ThemeData(
+        colorSchemeSeed: PbColors.primary,
+        scaffoldBackgroundColor: PbColors.background,
       ),
+      home: const ImagePickerPage(),
     );
   }
 }

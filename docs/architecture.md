@@ -24,18 +24,21 @@ Author: Tihara Jayawickrama | Status: draft for review with Rumeth Randombage
 
 Both clients live in one Flutter project (`mobile_app/`), with one entry point each: `lib/main_mobile.dart` (imports `lib/mobile/`) and `lib/main_desktop.dart` (imports `lib/desktop/`). Code shared by both sides lives in `lib/core/`. The two sides never import each other, so each build compiles only its own Dart code; `test/entry_point_isolation_test.dart` guards this. There is no `lib/main.dart`, so every `flutter run`/`flutter build` must pass `-t`.
 
+**Media types.** The app transfers both photos and videos. In these docs, "photo" means any media file (photo or video) unless a sentence says otherwise. Large videos are the main reason for chunked, resumable upload.
+
 ## Components
 
 ### Mobile client 
 
 | Component | Responsibility |
 |-----------|----------------|
-| Photo library access | Ask permission, list assets, read original bytes |
-| Hasher | SHA-256 of each photo |
+| Photo library access | Ask permission, list photo and video assets, read original bytes |
+| Hasher | SHA-256 of each photo or video, streamed so large videos are not loaded into memory |
 | Uploader | Single-file and chunked upload, resume from the server's next offset, 1/2/4 parallel files |
 | Sync planner | Fetch the manifest and skip photos the edge node already has |
 | Security option | Pairing token and TLS on/off |
 | Metrics | Timings, CPU, memory, energy; CSV output |
+| Transfer settings | Sheet behind a gear icon in the header: upload mode (Auto / Always whole / Always chunked), chunk size (256 KB / 1 MB / 4 MB), parallel files (1 / 2 / 4). Saved with `shared_preferences`. Used to run experiments without rebuilding the app |
 
 ### Edge node 
 
@@ -60,18 +63,20 @@ Endpoint paths, header names, constants and data models, so both sides use the s
 1. The phone lists its photos and computes SHA-256 for each.
 2. The phone calls `GET /v1/manifest` and removes photos whose hash the edge node already has.
 3. For each remaining photo the phone uploads either:
-   - the whole file with `POST /v1/photos` (small files), or
-   - chunks with `POST /v1/uploads`, `PUT .../chunks`, then `POST .../complete`.
+   - the whole file with `POST /v1/photos` (files below a size threshold, see `api.md` open point 2), or
+   - chunks (large files, which includes most videos) with `POST /v1/uploads`, `PUT .../chunks`, then `POST .../complete`.
 4. The edge node streams bytes to `<id>.part`, hashes them, and on a hash match renames the file into `storage/` and adds it to the dedup index.
 5. After a successful receive, the edge node adds the photo to the Google Photos queue. The queue worker uploads the bytes to get an upload token, then creates the media item. Failures retry with exponential backoff; the photo stays safely in `storage/` meanwhile.
 6. If the connection drops, the phone calls `GET /v1/uploads/{id}/status` and resumes from `nextOffset`.
 
 ## Design decisions
 
-- Original bytes are stored untouched, so EXIF date and GPS are preserved. The phone must send original files, not re-encoded versions.
+- Original bytes are stored untouched, so EXIF date and GPS (photos) and the creation date and location in the video container (videos) are preserved. The phone must send original files, not re-encoded or transcoded versions.
 - Parallel connections means several files uploading at once. Chunks within one file are sent in order.
 - Files are written as `.part` and renamed only after verification, so a cut transfer never leaves a file that looks complete.
 - The Google Photos stage runs after receipt and independently of the phone transfer, so it does not affect the transfer measurements.
+- Upload mode, chunk size and parallel files are settings on the phone, not fixed in code. Auto sends files below 8 MB whole and larger files in chunks; Always whole and Always chunked force one path for experiments ("Always whole" is the no-resume comparison for M3). Only the phone has these settings: the edge node accepts both upload paths and logs what it receives. The settings sheet is a plain functional screen and is not part of the UI design.
+- Every phone log row records the settings in use, so a run made with the wrong settings can be spotted in the results.
 - Pairing is a shared token sent in a header. In the first version it is stubbed (any token accepted, or none required).
 
 ## Security
@@ -83,5 +88,7 @@ Endpoint paths, header names, constants and data models, so both sides use the s
 ## Assumptions to confirm
 
 - The Google Photos Library API scope and behaviour for upload-only apps, and whether date and location appear on uploaded items, must be checked against current Google documentation before the Google Photos stage is built.
+- Whether the Flutter picker on iOS returns original videos or transcodes them (for example to H.264 MP4). A transcoded video has a different hash and size from the library original, which breaks deduplication across syncs.
+- Google Photos upload limits for videos (maximum size, supported formats).
 - Flutter's minimum supported iOS version must be at or below 15.0 for the chosen Flutter release.
 - Xcode must still provide an iOS 15 simulator runtime. No physical iOS device is available, so the mobile client is tested in the Xcode iOS Simulator. Phone-side performance figures reflect the simulator host, not an older iPhone (see `research_question.md`, Limitations).
