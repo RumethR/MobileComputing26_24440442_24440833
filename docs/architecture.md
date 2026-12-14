@@ -22,7 +22,7 @@ Author: Tihara Jayawickrama | Status: draft for review with Rumeth Randombage
                                    storage/ (original files)
 ```
 
-Both clients live in one Flutter project (`mobile_app/`). `lib/main.dart` selects the mobile or desktop UI by platform. Code shared by both sides lives in `lib/core/`.
+Both clients live in one Flutter project (`mobile_app/`), with one entry point each: `lib/main_mobile.dart` (imports `lib/mobile/`) and `lib/main_desktop.dart` (imports `lib/desktop/`). Code shared by both sides lives in `lib/core/`. The two sides never import each other, so each build compiles only its own Dart code; `test/entry_point_isolation_test.dart` guards this. There is no `lib/main.dart`, so every `flutter run`/`flutter build` must pass `-t`.
 
 ## Components
 
