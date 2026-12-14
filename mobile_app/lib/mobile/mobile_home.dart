@@ -8,12 +8,11 @@ class MobileHome extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: "Photo Bridge",
-      home: Scaffold(
-        appBar: AppBar(title: const Text("Photo Bridge Dashboard")),
-        body: const Center(
-          child: ImagePickerPage(),
-        ),
+      theme: ThemeData(
+        colorSchemeSeed: PbColors.primary,
+        scaffoldBackgroundColor: PbColors.background,
       ),
+      home: const ImagePickerPage(),
     );
   }
 }
