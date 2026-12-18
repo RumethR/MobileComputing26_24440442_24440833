@@ -25,6 +25,9 @@ class EdgeServer {
 
   bool get running => _server != null;
 
+  /// The port in use. Tests start on port 0, which lets the OS pick a free one.
+  int? get port => _server?.port;
+
   Future<void> start({int port = Protocol.defaultPort}) async {
     await Directory(storageDir).create(recursive: true);
     await Directory(resultsDir).create(recursive: true);
