@@ -11,6 +11,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'transfer_settings_sheet.dart';
+
 class PbColors {
   static const primary = Color(0xFF2459E0);
   static const background = Color(0xFFF5F7FA);
@@ -158,7 +160,10 @@ class _ImagePickerPageState extends State<ImagePickerPage> {
         bottom: false,
         child: Column(
           children: [
-            _Header(connectedTo: widget.connectedTo),
+            _Header(
+              connectedTo: widget.connectedTo,
+              onSettings: () => showTransferSettings(context),
+            ),
             Expanded(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
@@ -413,16 +418,17 @@ class _ImagePickerPageState extends State<ImagePickerPage> {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.connectedTo});
+  const _Header({required this.connectedTo, required this.onSettings});
 
   final String? connectedTo;
+  final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
     final connected = connectedTo != null;
     return Container(
       height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
+      padding: const EdgeInsets.only(left: 20, right: 8),
       decoration: const BoxDecoration(
         color: PbColors.surface,
         border: Border(bottom: BorderSide(color: PbColors.border)),
@@ -478,6 +484,11 @@ class _Header extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          IconButton(
+            onPressed: onSettings,
+            tooltip: 'Transfer settings',
+            icon: const Icon(Icons.settings_outlined, color: PbColors.muted),
           ),
         ],
       ),
