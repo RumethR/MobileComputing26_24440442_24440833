@@ -15,12 +15,18 @@ class TransferItem {
     required this.name,
     required this.size,
     required this.sha256,
+    required this.requestId,
   });
 
   final File file;
   final String name;
   final int size;
   final String sha256;
+
+  /// One ID per file, sent as X-Request-Id with every request for that file.
+  /// A chunked upload makes many requests but is one row in each log, and the
+  /// two logs are merged by this ID.
+  final String requestId;
 }
 
 /// The `result` column of client_log.csv (docs/api.md, Phone metrics log).
