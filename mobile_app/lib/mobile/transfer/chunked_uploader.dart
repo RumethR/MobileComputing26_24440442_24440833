@@ -21,7 +21,7 @@ class ChunkedUploader implements FileUploader {
       final start = await api.start(
           StartUploadRequest(
               filename: item.name,
-              size: item.size,
+              fileSize: item.size,
               sha256: item.sha256,
               chunkSize: chunkSize),
           item.requestId);
