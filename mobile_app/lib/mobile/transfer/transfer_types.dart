@@ -8,7 +8,7 @@ class EdgeConnection {
   final String? pairingToken;
 }
 
-/// One file that is ready to send: its hash is already known.
+/// One file that is ready to send
 class TransferItem {
   const TransferItem({
     required this.file,
@@ -41,7 +41,7 @@ class TransferOutcome {
   /// Bytes put on the wire for this file, counting anything sent twice.
   final int bytesSent;
 
-  /// Why it failed, for the user and for debugging.
+  /// For the user and for debugging.
   final String? message;
 }
 
@@ -49,7 +49,7 @@ class TransferOutcome {
 typedef ProgressCallback = void Function(int confirmedBytes, int totalBytes);
 
 /// Sends one file. The whole-file uploader and the chunked uploader both
-/// implement this, so the code that schedules files does not care which is used.
+/// implement this.
 ///
 /// Implementations report problems in the outcome and do not throw.
 abstract interface class FileUploader {

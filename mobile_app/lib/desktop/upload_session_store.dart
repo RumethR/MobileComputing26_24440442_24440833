@@ -107,7 +107,7 @@ class UploadSessionStore {
     for (final s in _sessions.values) {
       if (s.state == UploadState.inProgress &&
           s.filename == r.filename &&
-          s.size == r.size &&
+          s.size == r.fileSize &&
           s.sha256 == r.sha256) {
         s.chunkSize = r.chunkSize; // the setting may have changed since
         await _save(s);
@@ -117,7 +117,7 @@ class UploadSessionStore {
     final s = UploadSession._(
       id: _newId(),
       filename: r.filename,
-      size: r.size,
+      size: r.fileSize,
       sha256: r.sha256,
       chunkSize: r.chunkSize,
     );

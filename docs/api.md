@@ -75,7 +75,7 @@ Start a chunked upload.
 Headers: `X-Request-Id`
 Body:
 ```json
-{ "filename": "IMG_0001.JPG", "size": 8388608, "sha256": "<hex>", "chunkSize": 1048576 }
+{ "filename": "IMG_0001.JPG", "fileSize": 8388608, "sha256": "<hex>", "chunkSize": 1048576 }
 ```
 
 Response `201`:

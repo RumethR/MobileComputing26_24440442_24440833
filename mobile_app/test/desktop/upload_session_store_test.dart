@@ -19,7 +19,7 @@ void main() {
   final content = [for (var i = 0; i < 100; i++) i];
   const chunk = 20;
   const request = StartUploadRequest(
-      filename: 'video.mov', size: 100, sha256: 'abc', chunkSize: chunk);
+      filename: 'video.mov', fileSize: 100, sha256: 'abc', chunkSize: chunk);
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('session_test');
