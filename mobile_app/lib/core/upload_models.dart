@@ -2,29 +2,29 @@
 class StartUploadRequest {
   const StartUploadRequest({
     required this.filename,
-    required this.size,
+    required this.fileSize,
     required this.sha256,
     required this.chunkSize,
   });
 
   final String filename;
-  final int size;
+  final int fileSize;
   final String sha256;
   final int chunkSize;
 
   /// Throws [FormatException] if a field is missing or has the wrong type, so
-  /// the server can answer 400 and not fail later with a confusing error.
+  /// the server answer 400.
   factory StartUploadRequest.fromJson(Map<String, dynamic> json) {
     if (json
         case {
           'filename': final String filename,
-          'size': final int size,
+          'fileSize': final int fileSize,
           'sha256': final String sha256,
           'chunkSize': final int chunkSize,
-        } when size >= 0 && chunkSize > 0) {
+        } when fileSize >= 0 && chunkSize > 0) {
       return StartUploadRequest(
         filename: filename,
-        size: size,
+        fileSize: fileSize,
         sha256: sha256.toLowerCase(),
         chunkSize: chunkSize,
       );
@@ -35,7 +35,7 @@ class StartUploadRequest {
 
   Map<String, dynamic> toJson() => {
         'filename': filename,
-        'size': size,
+        'fileSize': fileSize,
         'sha256': sha256,
         'chunkSize': chunkSize,
       };
