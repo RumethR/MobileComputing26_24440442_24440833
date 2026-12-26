@@ -123,10 +123,12 @@ Finish the upload. The server assembles the chunks, verifies the SHA-256 supplie
 The edge node appends one row per completed or failed transfer to `server_log.csv`:
 
 ```
-request_id,upload_id,filename,bytes,chunk_size,started_utc,ended_utc,verified,tls
+request_id,upload_id,filename,bytes,chunk_size,started_utc,ended_utc,verified,tls,bytes_received
 ```
 
 `upload_id` and `chunk_size` are empty for single-file uploads (`POST /v1/photos`), so the row also shows which upload path was used. `chunk_size` comes from the `POST /v1/uploads` body.
+
+`bytes_received` is every byte that arrived, counting repeats, so `bytes_received - bytes` is the bytes sent twice (M3), measured on the edge node. For a whole-file upload it equals `bytes`, and every attempt has its own row. The re-sent bytes for Always whole are therefore the sum of `bytes_received` over all rows of one `request_id`, minus the file size.
 
 ## Phone metrics log
 

@@ -5,6 +5,7 @@ import 'package:convert/convert.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'upload_session_store.dart';
 import '../core/protocol.dart';
 import 'photo_store.dart';
 
@@ -24,6 +25,9 @@ class EdgeServer {
   HttpServer? _server;
   Future<void> _logQueue = Future.value(); // serialises CSV writes
 
+  late final UploadSessionStore uploads =
+      UploadSessionStore(Directory(p.join(storageDir, 'incomplete')));
+
   static final _idPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
   bool get running => _server != null;
@@ -32,6 +36,7 @@ class EdgeServer {
   int? get port => _server?.port;
 
   Future<void> start({int port = Protocol.defaultPort}) async {
+    await uploads.load();
     await Directory(storageDir).create(recursive: true);
     await Directory(resultsDir).create(recursive: true);
     await _setAsideOldLog();
@@ -64,6 +69,9 @@ class EdgeServer {
 
       if (req.method == 'POST' && path == Protocol.photosPath) {
         await _handleUpload(req);
+      } else if (req.uri.pathSegments
+          case ['v1', 'uploads', final id, 'status'] when req.method == 'GET') {
+        await _handleStatus(req, id);
       } else {
         await _error(
             req.response, HttpStatus.notFound, 'NOT_FOUND', 'Unknown path');
@@ -159,14 +167,34 @@ class EdgeServer {
     }
   }
 
+  /// `GET /v1/uploads/{id}/status`: where an upload stands.
+  Future<void> _handleStatus(HttpRequest req, String id) async {
+    final s = uploads.byId(id);
+    if (s == null) {
+      await _error(
+          req.response, HttpStatus.notFound, 'NOT_FOUND', 'Unknown upload ID');
+      return;
+    }
+    await _json(req.response, HttpStatus.ok, {
+      'uploadId': s.id,
+      'size': s.size,
+      'nextOffset': s.committedOffset,
+      'state': s.state.wire,
+    });
+  }
+
   // --- CSV metrics log -----------------------------------------------------
 
   static const _logHeader = 'request_id,upload_id,filename,bytes,chunk_size,'
-      'started_utc,ended_utc,verified,tls';
+      'started_utc,ended_utc,verified,tls,bytes_received';
 
   /// [uploadId] and [chunkSize] stay empty for whole-file uploads.
+  ///
+  /// [bytesReceived] is every byte that arrived, counting repeats. Chunked
+  /// uploads pass [UploadSession.bytesReceived]. A whole-file request cannot
+  /// repeat bytes, so there it equals [bytes].
   void _log(String id, String name, int bytes, DateTime start, DateTime end,
-      bool ok, {String uploadId = '', int? chunkSize}) {
+      bool ok, {String uploadId = '', int? chunkSize, int? bytesReceived}) {
     _logQueue = _logQueue.then((_) async {
       final f = File(p.join(resultsDir, 'server_log.csv'));
       if (!await f.exists()) {
@@ -175,7 +203,7 @@ class EdgeServer {
       await f.writeAsString(
         '$id,$uploadId,${_csv(name)},$bytes,${chunkSize ?? ''},'
         '${start.toIso8601String()},'
-        '${end.toIso8601String()},$ok,false\n',
+        '${end.toIso8601String()},$ok,false,${bytesReceived ?? bytes}\n',
         mode: FileMode.append,
       );
     }).catchError((_) {});

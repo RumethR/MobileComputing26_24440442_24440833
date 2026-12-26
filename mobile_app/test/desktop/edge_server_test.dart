@@ -62,9 +62,10 @@ void main() {
     expect(
         lines.first,
         'request_id,upload_id,filename,bytes,chunk_size,'
-        'started_utc,ended_utc,verified,tls');
-    expect(lines[1].split(','), hasLength(9));
+        'started_utc,ended_utc,verified,tls,bytes_received');
+    expect(lines[1].split(','), hasLength(10));
     expect(lines[1], startsWith('r1,,a.jpg,3,,'));
+    expect(lines[1], endsWith(',true,false,3'));
   });
 
   test('a log with the old columns is set aside, not mixed', () async {
