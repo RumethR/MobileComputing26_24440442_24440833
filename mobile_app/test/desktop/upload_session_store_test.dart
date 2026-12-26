@@ -1,7 +1,3 @@
-// The "recovery" group describes the TODO in
-// lib/desktop/upload_session_store.dart and fails until it is done. It accepts
-// both choices: keeping a half chunk, or cutting back to the last full chunk.
-
 import 'dart:convert';
 import 'dart:io';
 
@@ -76,7 +72,7 @@ void main() {
   });
 
   group('recovery', () {
-    /// True for any correct answer, whichever policy was chosen.
+    /// True for any correct answer.
     Future<void> expectUsable(UploadSession s) async {
       final bytes = await store.partFile(s).readAsBytes();
       expect(s.committedOffset, bytes.length,
@@ -84,12 +80,12 @@ void main() {
       expect(bytes, content.sublist(0, bytes.length));
     }
 
-    test('a cut in the middle of a chunk loses at most that chunk', () async {
+    test('a cut in the middle of a chunk keeps the half chunk that arrived', () async {
       final s = await twoChunksIn();
       await append(s, 40, 53);
       await store.chunkInterrupted(s, 13);
       await expectUsable(s);
-      expect(s.committedOffset, inInclusiveRange(40, 53));
+      expect(s.committedOffset, 53);
       expect(s.bytesReceived, 53, reason: 'received bytes count even if dropped');
     });
 
@@ -98,7 +94,8 @@ void main() {
       await append(s, 40, 53);
       s = await restart(s);
       await expectUsable(s);
-      expect(s.committedOffset, inInclusiveRange(40, 53));
+      expect(s.committedOffset, 53);
+      expect(s.bytesReceived, 53);
     });
 
     test('bytes that never reached the disk are asked for again', () async {
@@ -106,7 +103,7 @@ void main() {
       await store.partFile(s).writeAsBytes(content.sublist(0, 31));
       s = await restart(s);
       await expectUsable(s);
-      expect(s.committedOffset, inInclusiveRange(20, 31));
+      expect(s.committedOffset, 31);
     });
 
     test('a missing .part file means starting from zero', () async {
@@ -123,6 +120,7 @@ void main() {
           .writeAsBytes([...content, 1, 2, 3], flush: true);
       s = await restart(s);
       await expectUsable(s);
+      expect(s.committedOffset, 40);
     });
 
     test('after recovery the rest can be appended', () async {
