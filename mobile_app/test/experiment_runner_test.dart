@@ -95,7 +95,9 @@ void main() {
       try {
         if (!log.existsSync() || log.lengthSync() == 0) return;
         for (final f in storage.listSync().whereType<File>()) {
-          if (f.path.endsWith('.mov')) f.deleteSync();
+          if (RegExp(r'\.(mov|jpg|png|JPG)$|_times\.csv$').hasMatch(f.path)) {
+            f.deleteSync();
+          }
         }
         log.renameSync(p.join(root.path, 'results', _logName));
         clears++;
@@ -242,6 +244,53 @@ void main() {
       [true, false, true],
     );
     expect(savedLog().map((row) => row[8]), everyElement('ok'));
+  });
+
+  test('M2: videos, copies and an odd photo are left out', () async {
+    final random = Random(2);
+    final photo = [
+      for (var i = 0; i < 3; i++)
+        await File(p.join(root.path, 'photo_$i.jpg'))
+            .writeAsBytes(List.generate(1000, (_) => random.nextInt(256))),
+    ];
+    final r = ExperimentRunner(
+      connection: EdgeConnection(
+        baseUri: Uri.parse('http://127.0.0.1:${front.port}'),
+        pairingToken: '012345',
+      ),
+      files: [
+        files.first,
+        ('a.jpg', photo[0]),
+        ('copy of a.JPG', photo[0]),
+        ('b.png', photo[1]),
+        ('c.jpg', photo[2]),
+      ],
+      experiment: Experiment(
+        id: 'm1',
+        timed: true,
+        photosOnly: true,
+        plan: [
+          small,
+          ExperimentRun(small.settings, stored: Stored.everything),
+        ],
+      ),
+      directory: root,
+      pause: const Duration(milliseconds: 10),
+      poll: const Duration(milliseconds: 20),
+    );
+    await r.run();
+    expect(r.results, everyElement(contains(': valid')));
+    expect(
+      [for (final row in savedLog()) '${row[1]} ${row[8]}'],
+      ['a.jpg ok', 'b.png ok', 'a.jpg duplicate', 'b.png duplicate'],
+    );
+  });
+
+  test('the second M1 batch takes only the videos of the first', () {
+    expect(m1.wants('IMG_3476.mov'), isTrue);
+    expect(m1.wants('IMG_3621.mov'), isFalse);
+    expect(m2.wants('IMG_3476.mov'), isFalse);
+    expect(m2.wants('IMG_0001.HEIC'), isTrue);
   });
 
   test('after a restart only the open runs are done', () async {

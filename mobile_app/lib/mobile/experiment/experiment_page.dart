@@ -52,8 +52,10 @@ class _ExperimentPageState extends State<ExperimentPage> {
     final count = _runner.files.length;
     final problem = _experiment.expectCut && count != 1
         ? 'Go back and pick exactly one video.'
-        : _experiment.timed && count.isOdd
-        ? 'Go back and pick an even number of files.'
+        : _experiment.photosOnly && count < 2
+        ? 'Go back and pick at least two photos.'
+        : _experiment.mediaSet != null && count != _experiment.mediaSet!.length
+        ? 'Go back and pick ${_experiment.mediaSet!.join(', ')}.'
         : null;
     return ListenableBuilder(
       listenable: _runner,

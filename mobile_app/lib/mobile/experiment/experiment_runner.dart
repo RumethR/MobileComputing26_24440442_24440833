@@ -27,17 +27,20 @@ import 'experiment_plan.dart';
 class ExperimentRunner extends ChangeNotifier {
   ExperimentRunner({
     required this.connection,
-    required this.files,
+    required List<(String, File)> files,
     required this.experiment,
     required this.directory,
     this.pause = const Duration(seconds: 5),
     this.poll = const Duration(seconds: 1),
     this.retry = const RetryPolicy(),
-  });
+  }) : files = [
+         for (final f in files)
+           if (experiment.wants(f.$1)) f,
+       ];
 
   final EdgeConnection connection;
 
-  /// Name and file of everything that is sent in each run.
+  /// The picked files that the experiment wants.
   final List<(String, File)> files;
   final Experiment experiment;
   List<ExperimentRun> get plan => experiment.plan;
@@ -100,7 +103,7 @@ class ExperimentRunner extends ChangeNotifier {
     try {
       final open = await openRuns();
       final tries = <int, int>{};
-      final prepared = await _prepare();
+      final prepared = _choose(await _prepare(files));
 
       // Not measured. It also finishes any upload that an earlier attempt left
       // half done, because a measured run would continue it and look faster.
@@ -123,7 +126,10 @@ class ExperimentRunner extends ChangeNotifier {
             await _sendUntilStored(prepared);
         }
         await Future<void>.delayed(pause);
-        _show('$label (${open.where(wanted).length} left after this)');
+        _show(
+          '$label (${prepared.length} files, '
+          '${open.where(wanted).length} runs left after this)',
+        );
         final watch = Stopwatch()..start();
         final valid = await _measure(prepared, run);
         final seconds = (watch.elapsedMilliseconds / 1000).toStringAsFixed(3);
@@ -156,7 +162,20 @@ class ExperimentRunner extends ChangeNotifier {
     }
   }
 
-  Future<List<TransferItem>> _prepare() async {
+  /// The files of every run. See [Experiment.photosOnly].
+  List<TransferItem> _choose(List<TransferItem> items) {
+    if (!experiment.photosOnly) return items;
+    final seen = <String>{};
+    final chosen = [
+      for (final item in items)
+        if (seen.add(item.sha256)) item,
+    ];
+    if (chosen.length.isOdd) chosen.removeLast();
+    if (chosen.isEmpty) throw StateError('At least two photos are needed');
+    return chosen;
+  }
+
+  Future<List<TransferItem>> _prepare(List<(String, File)> files) async {
     final items = <TransferItem>[];
     for (final (name, file) in files) {
       _show('Reading file ${items.length + 1} of ${files.length}');
@@ -187,7 +206,7 @@ class ExperimentRunner extends ChangeNotifier {
   Future<bool> _measure(List<TransferItem> prepared, ExperimentRun run) async {
     final settings = run.settings;
     final items = experiment.timed
-        ? await _prepare()
+        ? await _prepare([for (final item in prepared) (item.name, item.file)])
         : [for (final item in prepared) _withNewId(item)];
     final api = UploadApi(connection);
     final manifest = ManifestClient(connection);

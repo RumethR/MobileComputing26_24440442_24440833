@@ -37,6 +37,8 @@ class Experiment {
     int? firstBatch,
     this.expectCut = false,
     this.timed = false,
+    this.mediaSet,
+    this.photosOnly = false,
   }) : firstBatch = firstBatch ?? plan.length;
 
   /// The first argument of merge_logs.dart, and the start of the log's name.
@@ -52,6 +54,20 @@ class Experiment {
   /// Also writes how long each run took from start to end, hashing included.
   /// The phone log has no duration for skipped files.
   final bool timed;
+
+  /// The files every run must send. Other picked files are left out, so the
+  /// second batch cannot use a different set than the first.
+  final Set<String>? mediaSet;
+
+  /// Leaves out videos, second copies of a photo, and one photo if the number
+  /// is odd, because half of them must be skipped.
+  final bool photosOnly;
+
+  static final _photo = RegExp(r'\.(jpe?g|png|heic)$', caseSensitive: false);
+
+  bool wants(String filename) =>
+      (mediaSet?.contains(filename) ?? true) &&
+      (!photosOnly || _photo.hasMatch(filename));
 }
 
 const _kb256 = 256 << 10;
@@ -80,6 +96,12 @@ const m1FirstBatch = 15;
 final m1 = Experiment(
   id: 'm1',
   firstBatch: m1FirstBatch,
+  mediaSet: const {
+    'IMG_3476.mov',
+    'IMG_3500.mov',
+    'IMG_3592_edit.mov',
+    'IMG_3599_edit.mov',
+  },
   plan: [
     _run(_mb4, 4),
     _run(_kb256, 1),
@@ -149,11 +171,11 @@ final m3 = Experiment(
   ],
 );
 
-/// Five rounds: nothing stored, then everything, then half. Needs an even
-/// number of files.
+/// Five rounds: nothing stored, then everything, then half.
 final m2 = Experiment(
   id: 'm2',
   timed: true,
+  photosOnly: true,
   plan: [
     for (var i = 0; i < 5; i++) ...[
       _run(_mb1, 1),

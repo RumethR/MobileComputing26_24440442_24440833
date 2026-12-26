@@ -55,9 +55,9 @@ class _ChoicePage extends StatelessWidget {
       body: ListView(
         children: [
           for (final (experiment, text) in [
-            (m1, 'M1: chunk size and parallel files. Pick four videos.'),
+            (m1, 'M1: chunk size and parallel files. Pick the four M1 videos.'),
             (m3, 'M3: resume after a cut. Pick one large video.'),
-            (m2, 'M2: skip stored files. Pick an even number of photos.'),
+            (m2, 'M2: skip stored files. Videos are left out.'),
           ])
             ListTile(
               title: Text(text),
