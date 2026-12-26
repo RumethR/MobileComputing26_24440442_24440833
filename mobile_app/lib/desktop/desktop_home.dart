@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'edge_server.dart';
+import 'pairing_code.dart';
 
 class DesktopHome extends StatefulWidget {
   const DesktopHome({super.key});
@@ -18,6 +19,7 @@ class DesktopHome extends StatefulWidget {
 
 class _DesktopHomeState extends State<DesktopHome> {
   static const _prefKey = 'base_dir';
+  static const _codeKey = 'pairing_code';
 
   static const Color primaryBlue = Color(0xFF2459E0);
   static const Color backgroundColor = Color(0xFFF5F7FA);
@@ -26,6 +28,7 @@ class _DesktopHomeState extends State<DesktopHome> {
 
   EdgeServer? _server;
   String? _baseDir;
+  String? _pairingCode;
 
   List<String> _addresses = [];
   String _status = 'Stopped';
@@ -56,8 +59,18 @@ class _DesktopHomeState extends State<DesktopHome> {
       dir = p.join(docs.path, 'photo_bridge');
     }
 
+    // Kept between launches, so the phone only has to be paired once.
+    var code = prefs.getString(_codeKey);
+    if (code == null) {
+      code = newPairingCode();
+      await prefs.setString(_codeKey, code);
+    }
+
     if (mounted) {
-      setState(() => _baseDir = dir);
+      setState(() {
+        _baseDir = dir;
+        _pairingCode = code;
+      });
     }
   }
 
@@ -93,6 +106,7 @@ class _DesktopHomeState extends State<DesktopHome> {
       _server = EdgeServer(
         storageDir: p.join(base, 'storage'),
         resultsDir: p.join(base, 'results'),
+        pairingToken: _pairingCode,
       );
 
       await _server!.start();
@@ -394,6 +408,30 @@ class _DesktopHomeState extends State<DesktopHome> {
                         ),
 
                         const SizedBox(height: 18),
+
+                        Row(
+                          children: [
+                            const Text(
+                              'Pairing code',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: secondaryText,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            SelectableText(
+                              _pairingCode ?? '',
+                              style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 4,
+                                color: Color(0xFF14181F),
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 14),
 
                         for (final address in _addresses)
                           Padding(
