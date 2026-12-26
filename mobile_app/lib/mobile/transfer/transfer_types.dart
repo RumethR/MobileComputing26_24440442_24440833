@@ -2,10 +2,14 @@ import 'dart:io';
 
 /// Where the edge node is, as typed on the connect screen.
 class EdgeConnection {
-  const EdgeConnection({required this.baseUri, this.pairingToken});
+  const EdgeConnection(
+      {required this.baseUri, this.pairingToken, this.fingerprint});
 
   final Uri baseUri;
   final String? pairingToken;
+
+  /// The only certificate to accept when [baseUri] is https.
+  final String? fingerprint;
 }
 
 /// One file that is ready to send

@@ -22,7 +22,9 @@ Base URL: `http(s)://<edge-node-lan-ip>:5000`
 
 ## TLS
 
-The edge node uses a self-signed certificate that it creates once and keeps. The desktop shows its fingerprint: SHA-256 of the DER certificate, as lowercase hex. The phone must compare the fingerprint of the certificate it receives with the one it trusts, and must do so before it sends the pairing code. How the fingerprint reaches the phone is to be agreed for task T7.
+The edge node uses a self-signed certificate that it creates once and keeps. The desktop shows its fingerprint: SHA-256 of the DER certificate, as lowercase hex. The phone must compare the fingerprint of the certificate it receives with the one it trusts, and must do so before it sends the pairing code.
+
+TLS is switched on separately on each side, and both must match. The phone never falls back to `http://` by itself, because an attacker could then switch encryption off. On the first connection the phone reads the certificate, shows its fingerprint and sends nothing until the user has compared it with the desktop and trusts it. It then remembers that one certificate and refuses every other during the handshake. If the certificate changes, the user is asked again. Certificate authorities and the host name are not checked.
 
 ## Error format
 
@@ -158,5 +160,5 @@ request_id,filename,bytes,mode,chunk_size,parallel,started_utc,ended_utc,result,
 
 1. Parallel uploads: one connection per file, chunks of one file in order (as written above).
 2. Which files use `POST /v1/photos` and which use chunked upload. Proposal: a phone setting (see `architecture.md`, Transfer settings). In Auto, send whole below 8 MB and in chunks at 8 MB and above, which puts most videos on the chunked path. Always whole and Always chunked force one path; M1 uses Always chunked so chunk sizes can be compared.
-3. How the phone trusts the self-signed certificate on iOS 15 when TLS is on.
+3. How the phone trusts the self-signed certificate on iOS 15 when TLS is on. Settled: the user compares its fingerprint once (see TLS).
 4. Whether the phone can read original bytes from the library on iOS 15 without re-encoding: photos with EXIF, and videos without transcoding.

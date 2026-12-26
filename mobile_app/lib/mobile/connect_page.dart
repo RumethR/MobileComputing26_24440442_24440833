@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/protocol.dart';
 import 'image_picker.dart';
 import 'send_page.dart';
+import 'transfer/edge_tls.dart';
 import 'transfer/prepare.dart';
 import 'transfer/transfer_types.dart';
 import 'transfer/upload_api.dart';
@@ -20,11 +21,14 @@ class _ConnectPageState extends State<ConnectPage> {
   static const _hostKey = 'edge_host';
   static const _portKey = 'edge_port';
   static const _codeKey = 'edge_code';
+  static const _tlsKey = 'edge_tls';
+  static const _fingerprintKey = 'edge_fingerprint';
 
   final _form = GlobalKey<FormState>();
   final _host = TextEditingController();
   final _port = TextEditingController(text: '${Protocol.defaultPort}');
   final _code = TextEditingController();
+  bool _useTls = false;
   bool _connecting = false;
   String? _error;
 
@@ -48,6 +52,7 @@ class _ConnectPageState extends State<ConnectPage> {
     _host.text = prefs.getString(_hostKey) ?? '';
     _port.text = prefs.getString(_portKey) ?? _port.text;
     _code.text = prefs.getString(_codeKey) ?? '';
+    setState(() => _useTls = prefs.getBool(_tlsKey) ?? false);
   }
 
   Future<void> _connect() async {
@@ -58,23 +63,40 @@ class _ConnectPageState extends State<ConnectPage> {
     });
 
     final host = _host.text.trim();
-    final connection = EdgeConnection(
-      baseUri:
-          Uri(scheme: 'http', host: host, port: int.parse(_port.text.trim())),
-      pairingToken: _code.text.trim(),
-    );
-    final api = UploadApi(connection);
+    final port = int.parse(_port.text.trim());
+    final useTls = _useTls;
+    late final EdgeConnection connection;
+    UploadApi? api;
     String? error;
     try {
+      String? fingerprint;
+      if (useTls) {
+        fingerprint = await _trustedFingerprint(host, port);
+        if (!mounted) return;
+        if (fingerprint == null) {
+          setState(() {
+            _connecting = false;
+            _error = 'Not connected, because the certificate was not trusted.';
+          });
+          return;
+        }
+      }
+      connection = EdgeConnection(
+        baseUri: Uri(scheme: useTls ? 'https' : 'http', host: host, port: port),
+        pairingToken: _code.text.trim(),
+        fingerprint: fingerprint,
+      );
+      api = UploadApi(connection);
       await api.checkConnection(newRequestId());
       final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_tlsKey, useTls);
       await prefs.setString(_hostKey, host);
       await prefs.setString(_portKey, _port.text.trim());
       await prefs.setString(_codeKey, _code.text.trim());
     } on Exception catch (e) {
       error = describeError(e);
     } finally {
-      api.close();
+      api?.close();
     }
 
     if (!mounted) return;
@@ -91,6 +113,60 @@ class _ConnectPageState extends State<ConnectPage> {
         )),
       ),
     ));
+  }
+
+  /// The fingerprint to accept, or null if the user does not trust it. Asks only
+  /// when the certificate is not the one trusted before.
+  Future<String?> _trustedFingerprint(String host, int port) async {
+    final prefs = await SharedPreferences.getInstance();
+    final known = prefs.getString(_fingerprintKey);
+    final shown = await readFingerprint(host, port);
+    if (shown == known) return shown;
+    if (!mounted) return null;
+
+    final trusted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(known == null
+            ? 'Is this your computer?'
+            : 'The certificate has changed'),
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(known == null
+                ? 'Compare this with the certificate fingerprint on the '
+                    'computer. Trust it only if every character is the same.'
+                : 'This is not the computer you trusted before, or its '
+                    'certificate was made again. Trust it only if this is the '
+                    'same as the fingerprint on the computer.'),
+            const SizedBox(height: 12),
+            Text(
+              shown,
+              style: const TextStyle(
+                fontFamily: 'Menlo',
+                fontFamilyFallback: ['monospace'],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('It matches, trust'),
+          ),
+        ],
+      ),
+    );
+    if (trusted != true) return null;
+    await prefs.setString(_fingerprintKey, shown);
+    return shown;
   }
 
   String? _checkHost(String? value) {
@@ -151,6 +227,16 @@ class _ConnectPageState extends State<ConnectPage> {
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                     labelText: 'Pairing code', border: OutlineInputBorder()),
+              ),
+              const SizedBox(height: 6),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Encrypt transfers (TLS)'),
+                subtitle: const Text('Must be the same on the computer.'),
+                value: _useTls,
+                onChanged: _connecting
+                    ? null
+                    : (on) => setState(() => _useTls = on),
               ),
               if (_error != null) ...[
                 const SizedBox(height: 14),

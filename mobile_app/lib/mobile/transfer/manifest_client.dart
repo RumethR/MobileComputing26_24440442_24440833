@@ -2,12 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../../core/protocol.dart';
+import 'edge_tls.dart';
 import 'transfer_types.dart';
 
 /// Fetches the hashes of every file the edge node already has.
 class ManifestClient {
   ManifestClient(this.connection, {HttpClient? client})
-      : _client = client ?? HttpClient();
+      : _client = client ?? pinnedHttpClient(connection.fingerprint);
 
   final EdgeConnection connection;
   final HttpClient _client;

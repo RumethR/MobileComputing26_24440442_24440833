@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../../core/protocol.dart';
 import '../../core/upload_models.dart';
+import 'edge_tls.dart';
 import 'transfer_types.dart';
 
 /// A message the user can act on.
@@ -12,8 +13,11 @@ String describeError(Object e) => switch (e) {
       EdgeApiException(status: HttpStatus.unauthorized) =>
         'Wrong pairing code. Check the code shown on the computer.',
       EdgeApiException() => e.message,
+      TlsException() => 'No secure connection. Check that TLS is also on in '
+          'Photo Bridge on the computer.',
       IOException() => 'Could not reach the computer. Check the address, that '
-          'the server is started and that both are on the same Wi-Fi.',
+          'the server is started with the same TLS setting and that both are '
+          'on the same Wi-Fi.',
       _ => '$e',
     };
 
@@ -68,7 +72,7 @@ class StatusReply {
 /// Network failures come out as [IOException] (SocketException, HttpException).
 class UploadApi {
   UploadApi(this.connection, {HttpClient? client})
-    : _client = client ?? HttpClient() {
+    : _client = client ?? pinnedHttpClient(connection.fingerprint) {
     _client.connectionTimeout = const Duration(seconds: 5);
   }
 
