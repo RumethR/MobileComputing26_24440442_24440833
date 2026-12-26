@@ -577,8 +577,6 @@ class _DesktopHomeState extends State<DesktopHome> {
                 if (_google case final google?) ...[
                   _SectionCard(child: GoogleAccountPanel(
                     account: google,
-                    sending: _sendToGoogle,
-                    onSendingChanged: _running ? null : _setSendToGoogle,
                     items: _queue?.items ?? const [],
                     onRetryFailed: () => _queue?.retryFailed(),
                   )),
@@ -709,6 +707,25 @@ class _DesktopHomeState extends State<DesktopHome> {
                               fontWeight: FontWeight.w600,
                             ),
                           ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 10),
+
+                      Material(
+                        type: MaterialType.transparency, // the card would hide taps
+                        child: SwitchListTile(
+                          key: const Key('send_to_google'),
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('Sync new media to Google Photos'),
+                          subtitle: Text(_running
+                              ? 'Stop the server to change this.'
+                              : 'Only photos received while this is on are sent.'),
+                          value: _sendToGoogle,
+                          // Locked while running, so a run never changes halfway.
+                          onChanged: base == null || _running
+                              ? null
+                              : _setSendToGoogle,
                         ),
                       ),
 

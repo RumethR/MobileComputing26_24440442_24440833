@@ -41,7 +41,7 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: DesktopHome()));
     await tester.pumpAndSettle();
-    await waitFor(google);
+    await waitFor(find.text('Choose client file')); // the account is loaded
     return (root, waitFor);
   }
 

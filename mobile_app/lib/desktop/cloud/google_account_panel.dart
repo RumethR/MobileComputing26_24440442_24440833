@@ -6,22 +6,16 @@ import 'package:flutter/material.dart';
 import 'cloud_queue.dart';
 import 'google_sign_in.dart';
 
-/// The Google account, the switch for sending, and what still has to be sent.
+/// The Google account, and what still has to be sent.
 class GoogleAccountPanel extends StatefulWidget {
   const GoogleAccountPanel({
     super.key,
     required this.account,
-    required this.sending,
-    required this.onSendingChanged,
     required this.items,
     required this.onRetryFailed,
   });
 
   final GoogleSignIn account;
-  final bool sending;
-
-  /// Null while the server runs, so that a run never changes halfway.
-  final ValueChanged<bool>? onSendingChanged;
   final List<CloudItem> items;
   final VoidCallback onRetryFailed;
 
@@ -128,21 +122,8 @@ class _GoogleAccountPanelState extends State<GoogleAccountPanel> {
                   ],
               },
             ),
-            const SizedBox(height: 10),
-            Material(
-              type: MaterialType.transparency, // the card would hide taps
-              child: SwitchListTile(
-                key: const Key('send_to_google'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Sync new media to Google Photos'),
-                subtitle: Text(widget.onSendingChanged == null
-                    ? 'Stop the server to change this.'
-                    : 'Only photos received while this is on are sent.'),
-                value: widget.sending,
-                onChanged: widget.onSendingChanged,
-              ),
-            ),
             if (widget.items.isNotEmpty) ...[
+              const SizedBox(height: 10),
               Text('$waiting waiting, $failed failed'),
               if (problem != null)
                 Text(problem, style: const TextStyle(color: Color(0xFFB83232))),

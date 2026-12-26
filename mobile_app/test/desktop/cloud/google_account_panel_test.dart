@@ -31,8 +31,6 @@ void main() {
         home: Scaffold(
             body: GoogleAccountPanel(
                 account: account,
-                sending: false,
-                onSendingChanged: (_) {},
                 items: const [],
                 onRetryFailed: () {}))));
     expect(find.text('Choose client file'), findsOneWidget);

@@ -26,7 +26,7 @@ again shortly before a demo.
 
 ## Send photos
 
-Turn on **Sync new media to Google Photos** while the server is stopped. It is
+Under **Storage location**, turn on **Sync new media to Google Photos** while the server is stopped. It is
 off by default.
 
 - **Keep it off during experiment runs.** The uploads would use the same network
