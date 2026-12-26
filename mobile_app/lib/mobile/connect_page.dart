@@ -115,55 +115,242 @@ class _ConnectPageState extends State<ConnectPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Connect to your computer')),
+      backgroundColor: PbColors.background,
       body: SafeArea(
-        child: Form(
-          key: _form,
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              const Text(
-                'Start the server in Photo Bridge on your computer, then copy '
-                'the address and pairing code from its screen.',
-                style: TextStyle(color: PbColors.muted, height: 1.45),
+        bottom: false,
+        child: Column(
+          children: [
+            const _Header(),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Connect to your computer',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w700,
+                        color: PbColors.text,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Start the server in Photo Bridge on your computer, then '
+                      'copy the address and pairing code from its screen.',
+                      style: TextStyle(
+                        fontSize: 15,
+                        height: 1.45,
+                        color: PbColors.muted,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (_error != null) ...[
+                      _ErrorBanner(message: _error!),
+                      const SizedBox(height: 16),
+                    ],
+                    _formCard(),
+                  ],
+                ),
               ),
-              const SizedBox(height: 20),
-              TextFormField(
-                controller: _host,
-                validator: _checkHost,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                    labelText: 'IP address', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _port,
-                validator: _checkPort,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                    labelText: 'Port', border: OutlineInputBorder()),
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _code,
-                validator: _checkCode,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                    labelText: 'Pairing code', border: OutlineInputBorder()),
-              ),
-              if (_error != null) ...[
-                const SizedBox(height: 14),
-                Text(_error!, style: const TextStyle(color: Color(0xFFB42318))),
-              ],
-              const SizedBox(height: 20),
-              FilledButton(
-                onPressed: _connecting ? null : _connect,
-                child: Text(_connecting ? 'Connecting…' : 'Connect'),
-              ),
-            ],
-          ),
+            ),
+            _footer(),
+          ],
         ),
+      ),
+    );
+  }
+
+  Widget _formCard() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: PbColors.surface,
+        border: Border.all(color: PbColors.border),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Form(
+        key: _form,
+        child: Column(
+          children: [
+            TextFormField(
+              controller: _host,
+              validator: _checkHost,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              decoration: _fieldStyle('IP address', Icons.computer_outlined),
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _port,
+              validator: _checkPort,
+              keyboardType: TextInputType.number,
+              decoration: _fieldStyle('Port', Icons.lan_outlined),
+            ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _code,
+              validator: _checkCode,
+              keyboardType: TextInputType.number,
+              decoration: _fieldStyle('Pairing code', Icons.lock_outline),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _fieldStyle(String label, IconData icon) {
+    OutlineInputBorder border(Color color, [double width = 1]) =>
+        OutlineInputBorder(
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: color, width: width),
+        );
+    return InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(color: PbColors.muted),
+      prefixIcon: Icon(icon, color: PbColors.muted, size: 20),
+      filled: true,
+      fillColor: PbColors.background,
+      enabledBorder: border(PbColors.border),
+      focusedBorder: border(PbColors.primary, 2),
+      errorBorder: border(_errorColor),
+      focusedErrorBorder: border(_errorColor, 2),
+      errorStyle: const TextStyle(color: _errorColor),
+    );
+  }
+
+  Widget _footer() {
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+          20, 14, 20, 14 + MediaQuery.paddingOf(context).bottom),
+      decoration: const BoxDecoration(
+        color: PbColors.surface,
+        border: Border(top: BorderSide(color: PbColors.border)),
+      ),
+      child: SizedBox(
+        width: double.infinity,
+        height: 48,
+        child: FilledButton(
+          onPressed: _connecting ? null : _connect,
+          style: FilledButton.styleFrom(
+            backgroundColor: PbColors.primary,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor: PbColors.border,
+            disabledForegroundColor: PbColors.muted,
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            textStyle:
+                const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          child: Text(_connecting ? 'Connecting…' : 'Connect'),
+        ),
+      ),
+    );
+  }
+}
+
+const _errorColor = Color(0xFFB42318);
+
+/// Looks like the header of the upload screen, before a computer is connected.
+class _Header extends StatelessWidget {
+  const _Header();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 64,
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      decoration: const BoxDecoration(
+        color: PbColors.surface,
+        border: Border(bottom: BorderSide(color: PbColors.border)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: PbColors.primary,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child:
+                const Icon(Icons.arrow_forward, color: Colors.white, size: 18),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Photo Bridge',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: PbColors.text,
+              ),
+            ),
+          ),
+          Container(
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: PbColors.border,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: PbColors.muted,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Text(
+                  'Not connected',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: PbColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Looks like the error message of the upload screen.
+class _ErrorBanner extends StatelessWidget {
+  const _ErrorBanner({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFDECEC),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.error_outline, color: _errorColor, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: const TextStyle(fontSize: 14, color: Color(0xFF8A1C12)),
+            ),
+          ),
+        ],
       ),
     );
   }
