@@ -7,6 +7,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -61,7 +62,7 @@ class _ImagePickerPageState extends State<ImagePickerPage> {
     if (_picking) return;
     setState(() => _picking = true);
     try {
-      final picked = await _picker.pickMultipleMedia();
+      final picked = await _pickMedia();
       if (!mounted) return;
       if (picked.isEmpty) {
         setState(() => _picking = false);
@@ -81,6 +82,23 @@ class _ImagePickerPageState extends State<ImagePickerPage> {
         _picking = false;
       });
     }
+  }
+
+  /// image_picker saves photos again as new files on iOS and gives every file a
+  /// random name. file_picker copies the file as it is and keeps its name.
+  Future<List<XFile>> _pickMedia() async {
+    if (defaultTargetPlatform != TargetPlatform.iOS) {
+      return _picker.pickMultipleMedia();
+    }
+    final picked = await FilePicker.pickFiles(
+      type: FileType.media,
+      darwinOptions: const DarwinOptions(
+        // The original format, for example HEIC, instead of a converted JPEG.
+        assetRepresentationMode: DarwinAssetRepresentationMode.current,
+        orderedSelection: false, // keeps swiping over several photos possible
+      ),
+    );
+    return [for (final f in picked) f.xFile];
   }
 
   List<XFile> _merge(List<XFile> current, List<XFile> added) {
