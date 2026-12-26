@@ -6,17 +6,20 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/protocol.dart';
+import 'photo_store.dart';
 
 class EdgeServer {
   EdgeServer({
     required this.storageDir,
     required this.resultsDir,
-    this.pairingToken, // null = pairing not required (stub for v0.1)
+    this.pairingToken, // null = pairing not required
   });
 
   final String storageDir;
   final String resultsDir;
   final String? pairingToken;
+
+  late final PhotoStore _photos = PhotoStore(Directory(storageDir));
 
   HttpServer? _server;
   Future<void> _logQueue = Future.value(); // serialises CSV writes
@@ -31,6 +34,7 @@ class EdgeServer {
   Future<void> start({int port = Protocol.defaultPort}) async {
     await Directory(storageDir).create(recursive: true);
     await Directory(resultsDir).create(recursive: true);
+    await _setAsideOldLog();
     _server = await HttpServer.bind(InternetAddress.anyIPv4, port);
     _server!.listen(_handle);
   }
@@ -38,6 +42,7 @@ class EdgeServer {
   Future<void> stop() async {
     await _server?.close(force: true);
     _server = null;
+    await _logQueue; // rows still being written must not be lost
   }
 
   Future<void> _handle(HttpRequest req) async {
@@ -129,9 +134,7 @@ class EdgeServer {
     final ended = DateTime.now().toUtc();
 
     if (ok) {
-      final dest = File(p.join(storageDir, name));
-      if (await dest.exists()) await dest.delete(); // Windows can't overwrite on rename
-      await tmp.rename(dest.path);
+      await _photos.store(tmp, name);
     } else {
       await tmp.delete();
     }
@@ -158,20 +161,35 @@ class EdgeServer {
 
   // --- CSV metrics log -----------------------------------------------------
 
+  static const _logHeader = 'request_id,upload_id,filename,bytes,chunk_size,'
+      'started_utc,ended_utc,verified,tls';
+
+  /// [uploadId] and [chunkSize] stay empty for whole-file uploads.
   void _log(String id, String name, int bytes, DateTime start, DateTime end,
-      bool ok) {
+      bool ok, {String uploadId = '', int? chunkSize}) {
     _logQueue = _logQueue.then((_) async {
       final f = File(p.join(resultsDir, 'server_log.csv'));
       if (!await f.exists()) {
-        await f.writeAsString(
-            'request_id,upload_id,filename,bytes,started_utc,ended_utc,verified,tls\n');
+        await f.writeAsString('$_logHeader\n');
       }
       await f.writeAsString(
-        '$id,,${_csv(name)},$bytes,${start.toIso8601String()},'
+        '$id,$uploadId,${_csv(name)},$bytes,${chunkSize ?? ''},'
+        '${start.toIso8601String()},'
         '${end.toIso8601String()},$ok,false\n',
         mode: FileMode.append,
       );
     }).catchError((_) {});
+  }
+
+  /// Rows with different columns must not share a file, so a log written by an
+  /// older version is renamed and a new one is started.
+  Future<void> _setAsideOldLog() async {
+    final f = File(p.join(resultsDir, 'server_log.csv'));
+    if (!await f.exists()) return;
+    final lines = await f.readAsLines();
+    if (lines.isEmpty || lines.first == _logHeader) return;
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    await f.rename(p.join(resultsDir, 'server_log_old_$stamp.csv'));
   }
 
   String _csv(String s) => (s.contains(',') || s.contains('"'))
