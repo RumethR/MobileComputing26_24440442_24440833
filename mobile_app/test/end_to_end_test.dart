@@ -169,6 +169,7 @@ void main() {
         requestId: item.requestId);
     for (final uploader in [
       WholeUploader(api, retry: retry),
+      ChunkedUploader(api, chunkSize: mb, retry: retry),
     ]) {
       expect((await uploader.upload(wrong)).result, TransferResult.hashMismatch);
     }
@@ -216,6 +217,8 @@ void main() {
       expect(row['request_id'], item.requestId);
       expect(row['upload_id'], id);
       expect(row['chunk_size'], '$mb');
+      expect(row['bytes_received'], '${item.size + mb + 5}',
+          reason: 'the two refused chunks count too');
     });
 
     test('a corrupted file answers 422 and is not stored', () async {
@@ -240,7 +243,7 @@ void main() {
       final row = (await serverLog()).single;
       expect(row['request_id'], item.requestId);
       expect(row['chunk_size'], '$chunkSize');
-    }, skip: 'needs the chunk loop (task R2)');
+    });
   }
 
   for (final silent in [false, true]) {
@@ -258,8 +261,10 @@ void main() {
       expect(outcome.resumedUtc!.isAfter(outcome.cutUtc!), isTrue);
       await expectStored(item);
       expect(outcome.bytesSent - item.size, inInclusiveRange(1, mb),
-          reason: 'at most one chunk is sent twice');
-    }, skip: 'needs the chunk loop (task R2)');
+          reason: 'the phone counts the whole chunk that was cut');
+      expect((await serverLog()).single['bytes_received'], '${item.size}',
+          reason: 'the half chunk was kept, so nothing arrived twice');
+    });
 
     test('whole upload starts again after $kind', () async {
       final item = await video(6 * mb);
@@ -291,7 +296,7 @@ void main() {
     expect(outcome.result, TransferResult.ok, reason: outcome.message);
     expect(outcome.bytesSent, lessThan(item.size + mb));
     await expectStored(item);
-  }, skip: 'needs the chunk loop (task R2)');
+  });
 
   test('an upload goes on after the phone app restarts', () async {
     final item = await video(4 * mb);
@@ -308,7 +313,7 @@ void main() {
     expect(second.result, TransferResult.ok, reason: second.message);
     expect(second.bytesSent, lessThan(item.size * 0.6));
     await expectStored(item);
-  }, skip: 'needs the chunk loop (task R2)');
+  });
 
   test('the phone log row carries the settings and the request ID', () async {
     final item = await video(mb);

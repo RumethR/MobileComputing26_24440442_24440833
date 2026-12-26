@@ -18,7 +18,7 @@ Base URL: `http(s)://<edge-node-lan-ip>:5000`
 | Header | Required | Meaning |
 |--------|----------|---------|
 | `X-Request-Id` | Yes | Unique ID per request (UUID or similar); used to merge phone and server logs |
-| `X-Pairing-Token` | Yes, except for `GET /v1/health` | The 6-digit pairing code shown on the desktop |
+| `X-Pairing-Token` | Yes, except on `GET /v1/health` | 6-digit code shown on the desktop and typed on the phone |
 
 ## Error format
 
@@ -87,7 +87,7 @@ If the same filename, size and hash already has an unfinished upload, the server
 
 ### PUT /v1/uploads/{uploadId}/chunks?offset=N
 
-Send one chunk of at most 16 MB. Chunks of a single upload must be sent in order. The edge node stores a chunk only when all of it has arrived, so after a cut the upload continues from the end of the last complete chunk.
+Send one chunk of at most 16 MB. Chunks of a single upload must be sent in order. If the connection is cut inside a chunk, the edge node keeps the part that arrived, so `nextOffset` can point into the middle of a chunk.
 
 Headers: `X-Request-Id`
 Body: raw chunk bytes.
@@ -123,10 +123,12 @@ Finish the upload. The server assembles the chunks, verifies the SHA-256 supplie
 The edge node appends one row per completed or failed transfer to `server_log.csv`:
 
 ```
-request_id,upload_id,filename,bytes,chunk_size,started_utc,ended_utc,verified,tls
+request_id,upload_id,filename,bytes,chunk_size,started_utc,ended_utc,verified,tls,bytes_received
 ```
 
 `upload_id` and `chunk_size` are empty for single-file uploads (`POST /v1/photos`), so the row also shows which upload path was used. `chunk_size` comes from the `POST /v1/uploads` body.
+
+`bytes_received` is every byte that arrived, counting repeats, so `bytes_received - bytes` is the bytes sent twice (M3), measured on the edge node. For a whole-file upload it equals `bytes`, and every attempt has its own row. The re-sent bytes for Always whole are therefore the sum of `bytes_received` over all rows of one `request_id`, minus the file size.
 
 ## Phone metrics log
 
@@ -140,7 +142,7 @@ request_id,filename,bytes,mode,chunk_size,parallel,started_utc,ended_utc,result,
 |--------|---------|
 | `mode` | Upload mode setting in use: `auto`, `whole` or `chunked` |
 | `chunk_size` | Chunk size setting in bytes (empty if this file was sent whole) |
-| `parallel` | Files sent at the same time. Always 1 for now |
+| `parallel` | Files sent at the same time (1, 2 or 4) |
 | `result` | `ok`, `duplicate`, `hash_mismatch` or `failed` |
 | `bytes_sent` | Bytes actually sent for this file, including anything sent again after a resume or restart. This counts bytes handed to the network, so after a cut it can be slightly higher than what arrived. `bytes_sent - bytes` is the bytes sent twice (M3) |
 | `retries` | How often the connection was lost and tried again |

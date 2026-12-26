@@ -1,6 +1,3 @@
-// These tests describe the TODO in lib/desktop/photo_store.dart.
-// The collision tests fail until it is done.
-
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';

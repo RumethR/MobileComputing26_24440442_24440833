@@ -233,16 +233,14 @@ class EdgeServer {
       return;
     }
 
-    // Receive the whole chunk before touching the file. A chunk that is cut
-    // halfway then leaves nothing on disk to clean up.
-    final incoming = _incoming[s.id] = _IncomingChunk();
-    final buffer = BytesBuilder(copy: false);
+    // Receive the whole chunk before touching the file, so the .part file is
+    // never open while another request wants to continue it.
+    final incoming = _incoming[s.id] = _IncomingChunk(offset);
     try {
       await for (final data in req.timeout(_silenceLimit)) {
         if (incoming.dropped) break; // the phone already gave up on this one
-        incoming.bytes += data.length;
-        buffer.add(data);
-        if (buffer.length > _maxChunk) {
+        incoming.data.add(data);
+        if (incoming.data.length > _maxChunk) {
           throw const FormatException('Chunk too large');
         }
       }
@@ -254,18 +252,12 @@ class EdgeServer {
     final stored = await _inOrder(s, () async {
       if (incoming.dropped) return false;
       _incoming.remove(s.id);
-      final bytes = buffer.takeBytes();
-      final fits = s.state == UploadState.inProgress &&
-          offset == s.committedOffset &&
-          offset + bytes.length <= s.size;
-      if (!fits) {
-        s.bytesReceived += bytes.length; // it crossed the network all the same
+      final length = incoming.data.length;
+      if (!await _append(s, incoming)) {
+        s.bytesReceived += length; // it crossed the network all the same
         return false;
       }
-      await uploads
-          .partFile(s)
-          .writeAsBytes(bytes, mode: FileMode.append, flush: true);
-      await uploads.chunkStored(s, bytes.length);
+      await uploads.chunkStored(s, length);
       return true;
     });
 
@@ -320,7 +312,8 @@ class EdgeServer {
       _log(requestId, s.filename, s.size, s.startedUtc, DateTime.now().toUtc(),
           ok,
           uploadId: s.id,
-          chunkSize: s.chunkSize);
+          chunkSize: s.chunkSize,
+          bytesReceived: s.bytesReceived);
     });
     if (s.state != UploadState.inProgress) _uploadQueues.remove(s.id);
 
@@ -362,13 +355,31 @@ class EdgeServer {
     return result;
   }
 
-  /// Gives up on a chunk that was cut halfway. Called when the connection
-  /// breaks, and when the phone is back before the computer noticed the break.
+  /// Writes the bytes of [chunk] to the .part file, unless they do not belong
+  /// at its end.
+  Future<bool> _append(UploadSession s, _IncomingChunk chunk) async {
+    final bytes = chunk.data.takeBytes();
+    if (s.state != UploadState.inProgress ||
+        chunk.offset != s.committedOffset ||
+        chunk.offset + bytes.length > s.size) {
+      return false;
+    }
+    await uploads
+        .partFile(s)
+        .writeAsBytes(bytes, mode: FileMode.append, flush: true);
+    return true;
+  }
+
+  /// Stops waiting for a chunk that was cut halfway, and keeps the part that
+  /// arrived. Called when the connection breaks, and when the phone is back
+  /// before the computer noticed the break.
   Future<void> _dropLostChunk(UploadSession s) => _inOrder(s, () async {
         final lost = _incoming.remove(s.id);
         if (lost == null) return;
         lost.dropped = true;
-        await uploads.chunkInterrupted(s, lost.bytes);
+        final length = lost.data.length;
+        await _append(s, lost);
+        await uploads.chunkInterrupted(s, length);
       });
 
   // --- File names ----------------------------------------------------------
@@ -397,11 +408,15 @@ class EdgeServer {
   // --- CSV metrics log -----------------------------------------------------
 
   static const _logHeader = 'request_id,upload_id,filename,bytes,chunk_size,'
-      'started_utc,ended_utc,verified,tls';
+      'started_utc,ended_utc,verified,tls,bytes_received';
 
   /// [uploadId] and [chunkSize] stay empty for whole-file uploads.
+  ///
+  /// [bytesReceived] is every byte that arrived, counting repeats. Chunked
+  /// uploads pass [UploadSession.bytesReceived]. A whole-file request cannot
+  /// repeat bytes, so there it equals [bytes].
   void _log(String id, String name, int bytes, DateTime start, DateTime end,
-      bool ok, {String uploadId = '', int? chunkSize}) {
+      bool ok, {String uploadId = '', int? chunkSize, int? bytesReceived}) {
     _logQueue = _logQueue.then((_) async {
       final f = File(p.join(resultsDir, 'server_log.csv'));
       if (!await f.exists()) {
@@ -410,7 +425,7 @@ class EdgeServer {
       await f.writeAsString(
         '$id,$uploadId,${_csv(name)},$bytes,${chunkSize ?? ''},'
         '${start.toIso8601String()},'
-        '${end.toIso8601String()},$ok,false\n',
+        '${end.toIso8601String()},$ok,false,${bytesReceived ?? bytes}\n',
         mode: FileMode.append,
       );
     }).catchError((_) {});
@@ -447,7 +462,10 @@ class EdgeServer {
 
 /// A chunk whose bytes are still arriving.
 class _IncomingChunk {
-  int bytes = 0;
+  _IncomingChunk(this.offset);
+
+  final int offset;
+  final data = BytesBuilder(copy: false);
 
   /// Set when the phone has moved on. Late bytes must then be ignored.
   bool dropped = false;

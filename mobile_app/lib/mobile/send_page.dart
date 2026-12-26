@@ -63,11 +63,8 @@ class _SendPageState extends State<SendPage> {
         setState(() => _prepared++);
       }
 
-      // Files are sent one at a time (see runTransfers), so that is what the
-      // log must say, whatever the setting was.
-      const parallel = 1;
       final controller = SyncController(
-        // Skipping stored files (deduplication, tasks R4 and T4) is not built.
+        // Skipping stored files needs the manifest from the edge node (T4).
         fetchManifest: () async => const <String>{},
         uploader: LoggingUploader(
           RoutingUploader(
@@ -77,14 +74,15 @@ class _SendPageState extends State<SendPage> {
           ),
           log: log,
           settings: settings,
-          parallel: parallel,
+          parallel: settings.parallel,
         ),
       );
       setState(() {
         _controller = controller;
         _logFile = log.file;
       });
-      await controller.run(items, parallel: parallel, onOutcome: _showResult);
+      await controller.run(items,
+          parallel: settings.parallel, onOutcome: _showResult);
     } on Object catch (e) {
       _error = 'Could not send the files: $e';
     }

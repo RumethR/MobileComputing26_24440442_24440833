@@ -2,6 +2,17 @@ import 'dart:io';
 
 import 'send_tally.dart';
 
+/// The edge node answers, but the upload gets no further. Trying again would
+/// only repeat that, so [RetryPolicy] does not.
+class UploadStuckException implements Exception {
+  UploadStuckException(this.offset);
+
+  final int offset;
+
+  @override
+  String toString() => 'The computer is stuck at byte $offset of this file';
+}
+
 /// How long to wait before each new try after a lost connection.
 class RetryPolicy {
   const RetryPolicy({

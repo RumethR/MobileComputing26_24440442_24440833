@@ -101,7 +101,16 @@ class UploadSessionStore {
         continue; // unreadable record: the phone will start this file again
       }
       _sessions[s.id] = s;
-      if (s.state == UploadState.inProgress) await _recoverAndSave(s);
+      if (s.state == UploadState.inProgress) {
+        final recorded = s.committedOffset;
+        await _recoverAndSave(s);
+        // Bytes that reached the disk after the last save arrived too, but the
+        // edge node stopped before it could count them.
+        if (s.committedOffset > recorded) {
+          s.bytesReceived += s.committedOffset - recorded;
+          await _save(s);
+        }
+      }
     }
   }
 
@@ -161,49 +170,34 @@ class UploadSessionStore {
     await _save(s);
   }
 
-  // TODO: RUMETH - decide where an interrupted upload continues.
-  //
-  // WHY IT MATTERS
-  // This decision produces the M3 result. The phone sends again everything
-  // after the offset you return, so "bytes sent twice" is set here. If the
-  // offset is wrong, the final SHA-256 check fails and the whole file has to be
-  // sent again, which is worse than not resuming.
-  //
-  // WHAT YOU KNOW
-  //   s.committedOffset   end of the last complete chunk, from the .json file
-  //   partFile(s)         the bytes on disk, whose length may disagree
-  //
-  //   .part is longer      the connection was cut in the middle of a chunk, or
-  //                        the edge node stopped after writing a chunk and
-  //                        before saving the .json file
-  //   .part is shorter     the computer lost power before the operating system
-  //                        wrote its cached bytes to disk
-  //   .part is missing     somebody cleaned the folder
-  //   .part is longer than s.size     something is broken
-  //
-  // WHAT TO BUILD
-  // Return the offset to continue from, and make the .part file exactly that
-  // long. The next chunk is appended at the end, so leftover bytes would
-  // corrupt the file.
-  //
-  // DECIDE
-  //   Keep the half chunk that did arrive, or cut back to the last complete
-  //   chunk? Keeping it re-sends almost nothing, and makes the cost of a cut
-  //   nearly independent of chunk size. Cutting back is simpler to reason about
-  //   and re-sends up to one chunk, so chunk size shows up in the M3 results.
-  //   Both follow docs/api.md. Choose one, and note why for the report.
-  //
-  // TOOLS
-  //   await file.exists()   await file.length()
-  //   final raf = await file.open(mode: FileMode.append);
-  //   await raf.truncate(n);   await raf.close();
-  //   Windows cannot rename or delete a file that is still open. macOS and
-  //   Linux can, so a missing close() may only fail on one of them.
-  //
-  // CHECK
-  //   flutter test test/desktop/upload_session_store_test.dart
+  /// Decides where an interrupted upload continues, and makes the .part file
+  /// exactly that long, because the next chunk is appended at its end.
+  ///
+  /// The bytes on disk decide, not the record: the record is behind when the
+  /// cut came in the middle of a chunk, and ahead when the computer lost power
+  /// before its cached bytes were written.
+  ///
+  /// A half chunk that arrived is kept. So a cut costs almost no repeated
+  /// bytes, whatever the chunk size (experiment M3). Kept bytes are not checked
+  /// here: the final SHA-256 covers the whole file.
   Future<int> _recover(UploadSession s) async {
-    return s.committedOffset; // trusts the record and never looks at the disk
+    final file = partFile(s);
+    if (!await file.exists()) {
+      await file.create();
+      return 0;
+    }
+    final length = await file.length();
+    if (length <= s.size) return length;
+
+    // Longer than the photo itself: something is broken, so keep only the
+    // chunks that were confirmed.
+    final raf = await file.open(mode: FileMode.append);
+    try {
+      await raf.truncate(s.committedOffset);
+    } finally {
+      await raf.close(); // Windows cannot rename or delete an open file
+    }
+    return s.committedOffset;
   }
 
   /// Writes to a second file and then renames it, so a crash while saving

@@ -1,6 +1,3 @@
-// These tests describe the TODO in lib/mobile/transfer/chunked_uploader.dart.
-// Tests that need the chunk loop fail until it is done.
-
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -96,8 +93,8 @@ void main() {
     server.cutAfterChunks = 3;
     final outcome = await ChunkedUploader(api, chunkSize: 10).upload(file);
     expect(outcome.result, TransferResult.failed);
-    // Whether the chunk in flight counts is your decision.
-    expect(outcome.bytesSent, inInclusiveRange(30, 40));
+    // The chunk in flight counts: its bytes were put on the wire.
+    expect(outcome.bytesSent, 40);
   }, timeout: limit);
 
   test('progress only goes up and ends at the file size', () async {

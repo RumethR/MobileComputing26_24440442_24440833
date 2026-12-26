@@ -63,37 +63,12 @@ class ChunkedUploader implements FileUploader {
     }
   }
 
-  // TODO: RUMETH - send the file, chunk by chunk, until the edge node has it.
-  //
-  // WHY IT MATTERS
-  // This loop is what experiment M1 measures. Every pass costs one request and
-  // one wait for the answer, whatever the chunk size. With 256 KB chunks a
-  // 246 MB video pays that cost about 940 times, with 4 MB chunks about 59
-  // times. But a lost connection wastes at most the chunk in flight, so bigger
-  // chunks cost more to recover (M3). Memory use is roughly chunk size times
-  // the number of files sent at once.
-  //
-  // WHAT TO BUILD
-  // Begin at [offset]. While the edge node does not have all [item.size] bytes:
-  // read a chunk, send it with api.putChunk, add it to the tally, report
-  // progress, and continue where the edge node says.
-  //
-  // DECIDE
-  //   1. Who owns the position: your own counter, or the nextOffset in the
-  //      answer? What happens under each choice if an answer gets lost?
-  //   2. What a 409 (accepted == false) means for the next pass, and whether
-  //      the chunk you just sent still counts in tally.bytesSent. Look at how
-  //      M3 uses that number in docs/api.md.
-  //   3. When to give up. An edge node that keeps returning the same
-  //      nextOffset must not keep the phone in this loop forever. Throw an
-  //      Exception, and upload() turns it into a failed outcome.
-  //
-  // TOOLS
-  //   await _readChunk(file, at, item.size)   the next chunk, shorter at the end
-  //   onProgress?.call(confirmed, item.size)  confirmed = bytes it really has
-  //
-  // CHECK
-  //   flutter test test/mobile/chunked_uploader_test.dart
+  /// Sends chunks from [offset] until the edge node has all of [item].
+  ///
+  /// The edge node owns the position: every pass continues at the `nextOffset`
+  /// it answered, and the phone keeps no count of its own. If an answer is lost
+  /// or a chunk is refused (409), the two sides therefore cannot disagree. A
+  /// 409 needs no special case, because it also says where to continue.
   Future<void> _sendChunks(
     RandomAccessFile file,
     TransferItem item,
@@ -102,12 +77,47 @@ class ChunkedUploader implements FileUploader {
     SendTally tally,
     ProgressCallback? onProgress,
   ) async {
-    throw UnimplementedError('TODO: RUMETH - the chunk loop');
+    var at = offset;
+    var furthest = offset;
+    var stalls = 0;
+
+    while (at < item.size) {
+      final chunk = await _readChunk(file, at, item.size);
+      if (chunk.isEmpty) {
+        throw FileSystemException('File became shorter while sending', item.name);
+      }
+
+      // Counted while sending: a refused or cut chunk used the network too. The
+      // phone cannot see how much of a cut chunk left the device, so after a
+      // cut this is at most one chunk too high. The edge node's bytes_received
+      // is exact.
+      final reply = await api.putChunk(uploadId, at, chunk, item.requestId,
+          onSent: tally.sent);
+      final next = reply.nextOffset;
+      if (next < 0 || next > item.size) {
+        throw HttpException('Edge node asked for offset $next of ${item.size}');
+      }
+
+      // Going back is allowed, but only getting further than ever before
+      // clears the count. So an edge node that stands still, or jumps back and
+      // forth, cannot keep the phone here forever.
+      if (next <= at && ++stalls >= _maxStalls) {
+        throw UploadStuckException(next);
+      }
+      if (next > furthest) {
+        furthest = next;
+        stalls = 0;
+        onProgress?.call(next, item.size);
+      }
+      at = next;
+    }
   }
+
+  /// Chunks in a row that may bring no progress before the upload fails.
+  static const _maxStalls = 3;
 
   /// Reads one chunk starting at [offset]. Only this chunk is in memory, so a
   /// large video never has to fit in the phone's RAM.
-  // ignore: unused_element
   Future<Uint8List> _readChunk(
       RandomAccessFile file, int offset, int size) async {
     final remaining = size - offset;
