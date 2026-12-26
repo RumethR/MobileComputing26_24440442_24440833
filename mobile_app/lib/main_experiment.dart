@@ -5,7 +5,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,35 +26,68 @@ Future<void> main() async {
           baseUri: Uri(scheme: 'http', host: host, port: port),
           pairingToken: prefs.getString('edge_code'),
         );
-  runApp(MaterialApp(
-    title: 'Photo Bridge experiments',
-    theme: ThemeData(colorSchemeSeed: PbColors.primary),
-    home: connection == null
-        ? const Scaffold(
-            body: Center(
-              child: Text('Connect once in the normal app first.'),
-            ),
-          )
-        : Builder(
-            builder: (context) => ImagePickerPage(
-              connectedTo: host,
-              onSend: (files) => _open(context, connection, documents, files),
-            ),
-          ),
-  ));
+  runApp(
+    MaterialApp(
+      title: 'Photo Bridge experiments',
+      theme: ThemeData(colorSchemeSeed: PbColors.primary),
+      home: connection == null
+          ? const Scaffold(
+              body: Center(
+                child: Text('Connect once in the normal app first.'),
+              ),
+            )
+          : _ChoicePage(connection: connection, documents: documents),
+    ),
+  );
 }
 
-void _open(BuildContext context, EdgeConnection connection,
-    Directory documents, List<XFile> files) {
-  Navigator.of(context).push(MaterialPageRoute<void>(
-    builder: (_) => ExperimentPage(
-      firstBatch: m1FirstBatch,
-      runner: ExperimentRunner(
-        connection: connection,
-        files: [for (final f in files) (f.name, File(f.path))],
-        plan: m1Plan,
-        directory: documents,
+/// Which experiment to do. Each one keeps its own log and progress.
+class _ChoicePage extends StatelessWidget {
+  const _ChoicePage({required this.connection, required this.documents});
+
+  final EdgeConnection connection;
+  final Directory documents;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Photo Bridge experiments')),
+      body: ListView(
+        children: [
+          for (final (experiment, text) in [
+            (m1, 'M1: chunk size and parallel files. Pick four videos.'),
+            (m3, 'M3: resume after a cut. Pick one large video.'),
+            (m2, 'M2: skip stored files. Pick an even number of photos.'),
+          ])
+            ListTile(
+              title: Text(text),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _pick(context, experiment),
+            ),
+        ],
       ),
-    ),
-  ));
+    );
+  }
+
+  void _pick(BuildContext context, Experiment experiment) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => ImagePickerPage(
+          connectedTo: connection.baseUri.host,
+          onSend: (files) => Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => ExperimentPage(
+                runner: ExperimentRunner(
+                  connection: connection,
+                  files: [for (final f in files) (f.name, File(f.path))],
+                  experiment: experiment,
+                  directory: documents,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

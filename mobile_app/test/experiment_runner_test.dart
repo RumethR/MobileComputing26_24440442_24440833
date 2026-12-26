@@ -27,10 +27,13 @@ void main() {
 
   /// Answers this many chunks with an error instead of passing them on.
   var refuseChunks = 0;
+
+  /// Cuts the connection of this many chunks.
+  var cutChunks = 0;
   var clears = 0;
 
   setUp(() async {
-    refuseChunks = clears = 0;
+    refuseChunks = cutChunks = clears = 0;
     root = await Directory.systemTemp.createTemp('experiment_runner');
     storage = Directory(p.join(root.path, 'storage'));
     // A free port, because the real edge node may be running on this machine.
@@ -38,9 +41,10 @@ void main() {
     final port = probe.port;
     await probe.close();
     server = EdgeServer(
-        storageDir: storage.path,
-        resultsDir: p.join(root.path, 'results'),
-        pairingToken: '012345');
+      storageDir: storage.path,
+      resultsDir: p.join(root.path, 'results'),
+      pairingToken: '012345',
+    );
     await server.start(port: port);
 
     final client = HttpClient();
@@ -53,8 +57,16 @@ void main() {
         await req.response.close();
         return;
       }
-      final out = await client.openUrl(req.method,
-          req.uri.replace(scheme: 'http', host: '127.0.0.1', port: port));
+      if (req.uri.path.endsWith('/chunks') && cutChunks > 0) {
+        cutChunks--;
+        await req.drain<void>();
+        (await req.response.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
+      final out = await client.openUrl(
+        req.method,
+        req.uri.replace(scheme: 'http', host: '127.0.0.1', port: port),
+      );
       req.headers.forEach((name, values) {
         if (name != 'host') out.headers.set(name, values);
       });
@@ -72,8 +84,9 @@ void main() {
       for (var i = 0; i < 3; i++)
         (
           'video_$i.mov',
-          await File(p.join(root.path, 'video_$i.mov')).writeAsBytes(
-              List.generate(700000 + i, (_) => random.nextInt(256)))
+          await File(
+            p.join(root.path, 'video_$i.mov'),
+          ).writeAsBytes(List.generate(700000 + i, (_) => random.nextInt(256))),
         ),
     ];
 
@@ -99,61 +112,79 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  const small = TransferSettings(
-      mode: UploadMode.chunked, chunkSize: 256 << 10, parallel: 1);
-  const large = TransferSettings(
-      mode: UploadMode.chunked, chunkSize: 1 << 20, parallel: 2);
+  const small = ExperimentRun(
+    TransferSettings(
+      mode: UploadMode.chunked,
+      chunkSize: 256 << 10,
+      parallel: 1,
+    ),
+  );
+  const large = ExperimentRun(
+    TransferSettings(mode: UploadMode.chunked, chunkSize: 1 << 20, parallel: 2),
+  );
 
-  ExperimentRunner runner(List<TransferSettings> plan) => ExperimentRunner(
-        connection: EdgeConnection(
-            baseUri: Uri.parse('http://127.0.0.1:${front.port}'),
-            pairingToken: '012345'),
-        files: files,
-        plan: plan,
-        directory: root,
-        pause: const Duration(milliseconds: 10),
-        poll: const Duration(milliseconds: 20),
-        retry: const RetryPolicy(delays: [Duration(milliseconds: 10)]),
-      );
+  ExperimentRunner runner(List<ExperimentRun> plan) => ExperimentRunner(
+    connection: EdgeConnection(
+      baseUri: Uri.parse('http://127.0.0.1:${front.port}'),
+      pairingToken: '012345',
+    ),
+    files: files,
+    experiment: Experiment(id: 'm1', plan: plan),
+    directory: root,
+    pause: const Duration(milliseconds: 10),
+    poll: const Duration(milliseconds: 20),
+    retry: const RetryPolicy(delays: [Duration(milliseconds: 10)]),
+  );
 
   /// The rows the computer has at the end, without the header.
   List<List<String>> savedLog() {
-    final lines =
-        File(p.join(root.path, 'results', _logName)).readAsLinesSync();
+    final lines = File(p.join(root.path, 'results', _logName))
+        .readAsLinesSync();
     expect(lines.first, ClientLog.header);
     return [for (final line in lines.skip(1)) line.split(',')];
   }
 
   test('the M1 plan is the run sheet', () {
-    final sheet = File('../experiments/m1_auto_run_sheet.csv').readAsLinesSync();
-    expect([
-      for (final s in m1Plan) '${s.mode.name},${s.chunkSize},${s.parallel}',
-    ], [
-      for (final line in sheet.skip(1)) line.split(',').sublist(3, 6).join(','),
-    ]);
+    final sheet = File('../experiments/m1_auto_run_sheet.csv')
+        .readAsLinesSync();
+    expect(
+      [
+        for (final ExperimentRun(settings: s) in m1.plan)
+          '${s.mode.name},${s.chunkSize},${s.parallel}',
+      ],
+      [
+        for (final line in sheet.skip(1))
+          line.split(',').sublist(3, 6).join(','),
+      ],
+    );
   });
 
-  test('every run sends every file completely, in the order of the plan',
-      () async {
-    final r = runner([small, large, small]);
-    await r.run();
+  test(
+    'every run sends every file completely, in the order of the plan',
+    () async {
+      final r = runner([small, large, small]);
+      await r.run();
 
-    expect(r.status, startsWith('Finished'));
-    final rows = savedLog();
-    expect(rows, hasLength(9));
-    expect([for (final row in rows) row[4]], [
-      ...List.filled(3, '${256 << 10}'),
-      ...List.filled(3, '${1 << 20}'),
-      ...List.filled(3, '${256 << 10}'),
-    ]);
-    for (final row in rows) {
-      expect(row[8], 'ok');
-      expect(row[9], row[2], reason: 'nothing was skipped or continued');
-    }
-    expect({for (final row in rows) row[0]}, hasLength(9));
-    expect(clears, 5); // at the start, after the warm-up, after each run
-    expect(await r.openRuns(), isEmpty);
-  });
+      expect(r.status, startsWith('Finished'));
+      final rows = savedLog();
+      expect(rows, hasLength(9));
+      expect(
+        [for (final row in rows) row[4]],
+        [
+          ...List.filled(3, '${256 << 10}'),
+          ...List.filled(3, '${1 << 20}'),
+          ...List.filled(3, '${256 << 10}'),
+        ],
+      );
+      for (final row in rows) {
+        expect(row[8], 'ok');
+        expect(row[9], row[2], reason: 'nothing was skipped or continued');
+      }
+      expect({for (final row in rows) row[0]}, hasLength(9));
+      expect(clears, 5); // at the start, after the warm-up, after each run
+      expect(await r.openRuns(), isEmpty);
+    },
+  );
 
   test('a failed run stays in the log and is repeated at the end', () async {
     final r = runner([small, large]);
@@ -180,8 +211,37 @@ void main() {
     await r.run(first: 1);
     expect(await r.openRuns(), [1]);
     await r.run();
-    expect([for (final row in savedLog()) row[4]],
-        [...List.filled(3, '${256 << 10}'), ...List.filled(3, '${1 << 20}')]);
+    expect(
+      [for (final row in savedLog()) row[4]],
+      [...List.filled(3, '${256 << 10}'), ...List.filled(3, '${1 << 20}')],
+    );
+  });
+
+  test('M3: only a run that was cut and continued is valid', () async {
+    files = [files.first];
+    final r = ExperimentRunner(
+      connection: EdgeConnection(
+        baseUri: Uri.parse('http://127.0.0.1:${front.port}'),
+        pairingToken: '012345',
+      ),
+      files: files,
+      experiment: Experiment(id: 'm1', plan: [small, small], expectCut: true),
+      directory: root,
+      pause: const Duration(milliseconds: 10),
+      poll: const Duration(milliseconds: 20),
+      retry: const RetryPolicy(delays: [Duration(milliseconds: 10)]),
+    );
+    // The first try of run 2 is not cut.
+    r.addListener(() {
+      final cut = r.status.startsWith('Run 1') || r.results.length == 2;
+      if (r.status.startsWith('Run') && cut) cutChunks = 1;
+    });
+    await r.run();
+    expect(
+      [for (final line in r.results) line.contains(': valid')],
+      [true, false, true],
+    );
+    expect(savedLog().map((row) => row[8]), everyElement('ok'));
   });
 
   test('after a restart only the open runs are done', () async {

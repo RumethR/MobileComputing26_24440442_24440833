@@ -11,25 +11,25 @@ import '../transfer/prepare.dart';
 import '../transfer/retry.dart';
 import '../transfer/routing_uploader.dart';
 import '../transfer/sync_controller.dart';
-import '../transfer/transfer_settings.dart';
 import '../transfer/transfer_types.dart';
 import '../transfer/upload_api.dart';
 import '../transfer/whole_uploader.dart';
+import 'experiment_plan.dart';
 
-/// Sends the same files once per entry of [plan], without anybody tapping.
+/// Sends the same files once per run of an [Experiment], without anybody
+/// tapping.
 ///
-/// Every run goes through the same upload code as the send screen. Between two
-/// runs the computer has to be emptied. For that the phone sends its own log
-/// file as [logName]. experiments/scripts/clear_between_runs.ps1 waits for this
-/// file, deletes the received photos and moves the log away. The next run
-/// starts only when the computer says that it stores nothing.
+/// Every run goes through the same upload code as the send screen. Before a run
+/// the computer has to be emptied. For that the phone sends its own log file.
+/// experiments/scripts/clear_between_runs.ps1 waits for this file, deletes the
+/// received photos and moves the log away. The run starts only when the
+/// computer says that it stores nothing.
 class ExperimentRunner extends ChangeNotifier {
   ExperimentRunner({
     required this.connection,
     required this.files,
-    required this.plan,
+    required this.experiment,
     required this.directory,
-    this.logName = 'm1_phone_log.csv',
     this.pause = const Duration(seconds: 5),
     this.poll = const Duration(seconds: 1),
     this.retry = const RetryPolicy(),
@@ -39,11 +39,12 @@ class ExperimentRunner extends ChangeNotifier {
 
   /// Name and file of everything that is sent in each run.
   final List<(String, File)> files;
-  final List<TransferSettings> plan;
+  final Experiment experiment;
+  List<ExperimentRun> get plan => experiment.plan;
+  String get logName => '${experiment.id}_phone_log.csv';
 
   /// Where the phone log and the list of open runs are kept.
   final Directory directory;
-  final String logName;
 
   /// Rest before each run. merge_logs.dart needs more than two seconds of
   /// silence to see where a new run begins.
@@ -60,6 +61,7 @@ class ExperimentRunner extends ChangeNotifier {
   bool _disposed = false;
 
   File get _log => File(p.join(directory.path, logName));
+  File get _times => File(p.join(directory.path, '${experiment.id}_times.csv'));
   File get _openRuns => File('${_log.path}.open.json');
 
   /// Positions in [plan] that still have to be done. A failed run is added
@@ -68,7 +70,8 @@ class ExperimentRunner extends ChangeNotifier {
     if (!await _openRuns.exists()) {
       return [for (var i = 0; i < plan.length; i++) i];
     }
-    final saved = (jsonDecode(await _openRuns.readAsString()) as List).cast<int>();
+    final saved = (jsonDecode(await _openRuns.readAsString()) as List)
+        .cast<int>();
     return [
       for (final i in saved)
         if (i < plan.length) i,
@@ -78,9 +81,13 @@ class ExperimentRunner extends ChangeNotifier {
   /// Forgets the progress. The old log is renamed, not deleted.
   Future<void> startOver() async {
     if (await _openRuns.exists()) await _openRuns.delete();
-    if (await _log.exists()) {
-      final stamp = DateTime.now().millisecondsSinceEpoch;
-      await _log.rename(p.join(directory.path, 'old_${stamp}_$logName'));
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    for (final f in [_log, _times]) {
+      if (await f.exists()) {
+        await f.rename(
+          p.join(directory.path, 'old_${stamp}_${p.basename(f.path)}'),
+        );
+      }
     }
   }
 
@@ -93,46 +100,53 @@ class ExperimentRunner extends ChangeNotifier {
     try {
       final open = await openRuns();
       final tries = <int, int>{};
-      final prepared = <TransferItem>[];
-      for (final (name, file) in files) {
-        _show('Reading file ${prepared.length + 1} of ${files.length}');
-        prepared.add(await prepareItem(file, name));
-      }
+      final prepared = await _prepare();
 
       // Not measured. It also finishes any upload that an earlier attempt left
       // half done, because a measured run would continue it and look faster.
       await _emptyComputer();
       _show('Warm-up, not measured');
       await _sendUntilStored(prepared);
-      await _emptyComputer();
 
       bool wanted(int index) => first == null || index < first;
       while (open.any(wanted)) {
         final index = open.removeAt(open.indexWhere(wanted));
-        final settings = plan[index];
-        final label = 'Run ${index + 1}: ${describe(settings)}';
+        final run = plan[index];
+        final label = 'Run ${index + 1}: $run';
+        switch (run.stored) {
+          case Stored.nothing:
+            await _emptyComputer();
+          case Stored.half:
+            await _sendUntilStored(prepared);
+            await _halveComputer(prepared.length);
+          case Stored.everything:
+            await _sendUntilStored(prepared);
+        }
         await Future<void>.delayed(pause);
         _show('$label (${open.where(wanted).length} left after this)');
         final watch = Stopwatch()..start();
-        final failed = await _measure(prepared, settings);
-        final seconds = (watch.elapsedMilliseconds / 1000).toStringAsFixed(1);
+        final valid = await _measure(prepared, run);
+        final seconds = (watch.elapsedMilliseconds / 1000).toStringAsFixed(3);
+        if (experiment.timed) await _saveTime(index, run, seconds);
 
-        if (failed.isEmpty) {
+        if (valid) {
           results.add('$label: valid, $seconds s');
         } else {
           final count = tries[index] = (tries[index] ?? 0) + 1;
           final again = count < _maxTries;
           if (again) open.add(index);
-          results.add('$label: not valid, '
-              '${again ? 'will be repeated at the end' : 'given up'}');
+          results.add(
+            '$label: not valid, '
+            '${again ? 'will be repeated at the end' : 'given up'}',
+          );
         }
         await _openRuns.writeAsString(jsonEncode(open), flush: true);
-        if (failed.isNotEmpty) {
+        if (!valid) {
           _show('Finishing the failed upload, not measured');
-          await _sendUntilStored(failed);
+          await _sendUntilStored(prepared);
         }
-        await _emptyComputer();
       }
+      await _emptyComputer();
       _show('Finished. The phone log is on the computer.');
     } on Object catch (e) {
       _show('Stopped: $e');
@@ -142,18 +156,39 @@ class ExperimentRunner extends ChangeNotifier {
     }
   }
 
-  static String describe(TransferSettings s) {
-    final size = s.chunkSize < 1 << 20
-        ? '${s.chunkSize >> 10} KB'
-        : '${s.chunkSize >> 20} MB';
-    return '${s.mode.name}, $size, ${s.parallel} at the same time';
+  Future<List<TransferItem>> _prepare() async {
+    final items = <TransferItem>[];
+    for (final (name, file) in files) {
+      _show('Reading file ${items.length + 1} of ${files.length}');
+      items.add(await prepareItem(file, name));
+    }
+    return items;
   }
 
-  /// One run, exactly as the send screen does it. Returns the files that did
-  /// not arrive in one go.
-  Future<List<TransferItem>> _measure(
-      List<TransferItem> prepared, TransferSettings settings) async {
-    final items = [for (final item in prepared) _withNewId(item)];
+  /// The columns are those of experiments/m2_run_sheet.csv.
+  Future<void> _saveTime(int index, ExperimentRun run, String seconds) async {
+    if (!await _times.exists()) {
+      await _times.writeAsString('round,condition,stopwatch_s,notes\n');
+    }
+    final condition = switch (run.stored) {
+      Stored.nothing => 'first',
+      Stored.half => 'half',
+      Stored.everything => 'repeat',
+    };
+    await _times.writeAsString(
+      '${index ~/ 3 + 1},$condition,$seconds,\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  }
+
+  /// One run, exactly as the send screen does it. Returns whether every file
+  /// arrived the way this experiment needs it.
+  Future<bool> _measure(List<TransferItem> prepared, ExperimentRun run) async {
+    final settings = run.settings;
+    final items = experiment.timed
+        ? await _prepare()
+        : [for (final item in prepared) _withNewId(item)];
     final api = UploadApi(connection);
     final manifest = ManifestClient(connection);
     final log = ClientLog(_log);
@@ -165,39 +200,50 @@ class ExperimentRunner extends ChangeNotifier {
         RoutingUploader(
           settings: settings,
           whole: WholeUploader(api, retry: retry),
-          chunked: ChunkedUploader(api,
-              chunkSize: settings.chunkSize, retry: retry),
+          chunked: ChunkedUploader(
+            api,
+            chunkSize: settings.chunkSize,
+            retry: retry,
+          ),
         ),
         log: log,
         settings: settings,
         parallel: settings.parallel,
       ),
     );
-    final good = <TransferItem>{};
+    var good = 0, skipped = 0;
     final skippedRows = <Future<void>>[];
     try {
-      await controller.run(items, parallel: settings.parallel,
-          onOutcome: (item, outcome) {
-        if (controller.phase == SyncPhase.checking) {
-          skippedRows.add(log.addSkipped(item,
-              settings: settings, parallel: settings.parallel));
-        }
-        if (outcome.result == TransferResult.ok &&
-            outcome.retries == 0 &&
-            outcome.bytesSent == item.size) {
-          good.add(item);
-        }
-      });
+      await controller.run(
+        items,
+        parallel: settings.parallel,
+        onOutcome: (item, outcome) {
+          if (controller.phase == SyncPhase.checking) {
+            skippedRows.add(
+              log.addSkipped(
+                item,
+                settings: settings,
+                parallel: settings.parallel,
+              ),
+            );
+          }
+          if (outcome.result == TransferResult.duplicate) skipped++;
+          if (outcome.result == TransferResult.ok &&
+              (experiment.expectCut
+                  ? outcome.retries > 0
+                  : outcome.retries == 0 && outcome.bytesSent == item.size)) {
+            good++;
+          }
+        },
+      );
       await Future.wait(skippedRows);
     } finally {
       controller.dispose();
       api.close();
       manifest.close();
     }
-    return [
-      for (final item in items)
-        if (!good.contains(item)) item,
-    ];
+    return skipped == run.skipped(items.length) &&
+        good + skipped == items.length;
   }
 
   /// Sends [items] without writing to the phone log, and does not give up.
@@ -207,8 +253,11 @@ class ExperimentRunner extends ChangeNotifier {
         final api = UploadApi(connection);
         final TransferOutcome outcome;
         try {
-          outcome = await ChunkedUploader(api, chunkSize: 4 << 20, retry: retry)
-              .upload(_withNewId(item));
+          outcome = await ChunkedUploader(
+            api,
+            chunkSize: 4 << 20,
+            retry: retry,
+          ).upload(_withNewId(item));
         } finally {
           api.close();
         }
@@ -223,36 +272,38 @@ class ExperimentRunner extends ChangeNotifier {
     }
   }
 
-  /// Sends the phone log, which asks the computer to delete the photos, and
-  /// waits until it stores nothing.
+  /// Asks the computer to delete the photos and waits until it stores nothing.
   Future<void> _emptyComputer() async {
+    if (await _times.exists()) await _sendFile(_times, p.basename(_times.path));
+    await _askComputer(logName, 0);
+  }
+
+  /// Asks the computer to delete half of the [count] files it stores.
+  Future<void> _halveComputer(int count) =>
+      _askComputer('${experiment.id}_phone_log.half.csv', count ~/ 2);
+
+  /// Sends the phone log as [name], which is the request, and waits until the
+  /// computer has moved it away and stores [left] files.
+  Future<void> _askComputer(String name, int left) async {
     if (!await _log.exists()) {
       await _log.writeAsString('${ClientLog.header}\n');
     }
-    _show('Waiting for the computer to delete the photos');
+    _show('Waiting for the computer to delete photos');
+    await _sendFile(_log, name);
     final waited = Stopwatch()..start();
-    var asked = false;
     while (true) {
-      final api = UploadApi(connection);
       final manifest = ManifestClient(connection);
       try {
-        if (!asked) {
-          final result = await api.sendWhole(await prepareItem(_log, logName));
-          asked = result == TransferResult.ok ||
-              result == TransferResult.duplicate;
-        } else {
-          final stored = await manifest
-              .fetch(newRequestId())
-              .timeout(const Duration(seconds: 15));
-          if (stored.isEmpty) return;
-        }
+        final stored = await manifest
+            .fetch(newRequestId())
+            .timeout(const Duration(seconds: 15));
+        if (stored.length == left) return;
         if (waited.elapsed > const Duration(seconds: 20)) {
           _show('Still waiting. Is clear_between_runs.ps1 running?');
         }
       } on Exception catch (e) {
         _show('Waiting for the computer. ${describeError(e)}');
       } finally {
-        api.close();
         manifest.close();
       }
       _checkAlive();
@@ -260,12 +311,30 @@ class ExperimentRunner extends ChangeNotifier {
     }
   }
 
+  /// Sends a small file of the runner itself, and does not give up.
+  Future<void> _sendFile(File file, String name) async {
+    while (true) {
+      final api = UploadApi(connection);
+      try {
+        final result = await api.sendWhole(await prepareItem(file, name));
+        if (result != TransferResult.hashMismatch) return;
+      } on Exception catch (e) {
+        _show('Waiting for the computer. ${describeError(e)}');
+      } finally {
+        api.close();
+      }
+      _checkAlive();
+      await Future<void>.delayed(poll);
+    }
+  }
+
   TransferItem _withNewId(TransferItem item) => TransferItem(
-      file: item.file,
-      name: item.name,
-      size: item.size,
-      sha256: item.sha256,
-      requestId: newRequestId());
+    file: item.file,
+    name: item.name,
+    size: item.size,
+    sha256: item.sha256,
+    requestId: newRequestId(),
+  );
 
   void _checkAlive() {
     if (_disposed) throw StateError('The screen was closed');

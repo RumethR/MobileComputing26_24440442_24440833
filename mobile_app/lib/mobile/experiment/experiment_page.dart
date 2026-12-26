@@ -1,15 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'experiment_plan.dart';
 import 'experiment_runner.dart';
 
 /// Starts the runs and shows how far they are.
 class ExperimentPage extends StatefulWidget {
-  const ExperimentPage({super.key, required this.runner, required this.firstBatch});
+  const ExperimentPage({super.key, required this.runner});
 
   final ExperimentRunner runner;
-
-  /// How many runs of the plan belong to the first batch.
-  final int firstBatch;
 
   @override
   State<ExperimentPage> createState() => _ExperimentPageState();
@@ -17,6 +15,7 @@ class ExperimentPage extends StatefulWidget {
 
 class _ExperimentPageState extends State<ExperimentPage> {
   ExperimentRunner get _runner => widget.runner;
+  Experiment get _experiment => _runner.experiment;
   List<int>? _open;
 
   @override
@@ -49,38 +48,50 @@ class _ExperimentPageState extends State<ExperimentPage> {
   @override
   Widget build(BuildContext context) {
     final open = _open ?? const [];
-    final inFirst = open.where((i) => i < widget.firstBatch).length;
+    final inFirst = open.where((i) => i < _experiment.firstBatch).length;
+    final count = _runner.files.length;
+    final problem = _experiment.expectCut && count != 1
+        ? 'Go back and pick exactly one video.'
+        : _experiment.timed && count.isOdd
+        ? 'Go back and pick an even number of files.'
+        : null;
     return ListenableBuilder(
       listenable: _runner,
       builder: (context, _) => PopScope(
         canPop: !_runner.running,
         child: Scaffold(
           appBar: AppBar(
-            title: const Text('Experiment M1'),
+            title: Text('Experiment ${_experiment.id.toUpperCase()}'),
             automaticallyImplyLeading: !_runner.running,
           ),
           body: SafeArea(
             child: ListView(
               padding: const EdgeInsets.all(20),
               children: [
-                Text('${_runner.files.length} files, '
-                    '${open.length} of ${_runner.plan.length} runs to do'),
+                Text(
+                  '${_runner.files.length} files, '
+                  '${open.length} of ${_runner.plan.length} runs to do',
+                ),
                 const SizedBox(height: 12),
-                Text(_runner.status,
-                    style: Theme.of(context).textTheme.titleMedium),
+                Text(
+                  _runner.status,
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
                 const SizedBox(height: 12),
                 if (_runner.running)
                   const LinearProgressIndicator()
                 else ...[
-                  if (inFirst > 0)
+                  if (problem != null)
+                    Text(problem)
+                  else if (inFirst > 0)
                     FilledButton(
-                      onPressed: () => _start(first: widget.firstBatch),
-                      child: Text('Start the first batch ($inFirst runs)'),
+                      onPressed: () => _start(first: _experiment.firstBatch),
+                      child: Text('Start $inFirst runs'),
                     )
                   else
                     FilledButton(
                       onPressed: open.isEmpty ? null : _start,
-                      child: Text('Start the second batch (${open.length} runs)'),
+                      child: Text('Start the other ${open.length} runs'),
                     ),
                   TextButton(
                     onPressed: _open == null ? null : _startOver,
