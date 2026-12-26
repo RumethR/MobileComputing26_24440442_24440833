@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:photo_bridge/mobile/connect_page.dart';
 import 'package:photo_bridge/mobile/image_picker.dart';
 
 class MobileHome extends StatelessWidget {
@@ -12,7 +13,7 @@ class MobileHome extends StatelessWidget {
         colorSchemeSeed: PbColors.primary,
         scaffoldBackgroundColor: PbColors.background,
       ),
-      home: const ImagePickerPage(),
+      home: const ConnectPage(),
     );
   }
 }

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:photo_bridge/mobile/mobile_home.dart';
+import 'package:photo_bridge/mobile/image_picker.dart';
 import 'package:photo_bridge/mobile/transfer/transfer_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -26,7 +26,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(const MobileHome());
+    await tester.pumpWidget(const MaterialApp(home: ImagePickerPage()));
     await tester.tap(find.byTooltip('Transfer settings'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Chunked'));
