@@ -7,6 +7,10 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'cloud/cloud_queue.dart';
+import 'cloud/google_account_panel.dart';
+import 'cloud/google_photos_uploader.dart';
+import 'cloud/google_sign_in.dart';
 import 'edge_server.dart';
 import 'pairing_code.dart';
 
@@ -20,6 +24,7 @@ class DesktopHome extends StatefulWidget {
 class _DesktopHomeState extends State<DesktopHome> {
   static const _prefKey = 'base_dir';
   static const _codeKey = 'pairing_code';
+  static const _googleKey = 'send_to_google_photos';
 
   static const Color primaryBlue = Color(0xFF2459E0);
   static const Color backgroundColor = Color(0xFFF5F7FA);
@@ -29,11 +34,18 @@ class _DesktopHomeState extends State<DesktopHome> {
   EdgeServer? _server;
   String? _baseDir;
   String? _pairingCode;
+  GoogleSignIn? _google;
+  bool _sendToGoogle = false;
+  CloudQueue? _queue; // made with the server, but only started if switched on
+  GooglePhotosUploader? _uploader;
 
   List<String> _addresses = [];
   String _status = 'Stopped';
 
-  bool get _running => _server?.running == true;
+  /// Server and queue are ending. Until both have, nothing new may start.
+  bool _stopping = false;
+
+  bool get _running => _stopping || _server?.running == true;
 
   bool get _hasError => _status.startsWith('Could not start:');
 
@@ -41,11 +53,14 @@ class _DesktopHomeState extends State<DesktopHome> {
   void initState() {
     super.initState();
     _loadFolder();
+    _loadGoogle();
   }
 
   @override
   void dispose() {
     _server?.stop();
+    _stopQueue();
+    _google?.dispose();
     super.dispose();
   }
 
@@ -70,8 +85,54 @@ class _DesktopHomeState extends State<DesktopHome> {
       setState(() {
         _baseDir = dir;
         _pairingCode = code;
+        _sendToGoogle = prefs.getBool(_googleKey) ?? false;
       });
     }
+  }
+
+  Future<void> _loadGoogle() async {
+    final support = await getApplicationSupportDirectory();
+    final google =
+        GoogleSignIn(directory: Directory(p.join(support.path, 'google')));
+    await google.load();
+    if (!mounted) return google.dispose();
+    google.addListener(() {
+      // Files that waited for the sign-in may go now.
+      if (google.status == GoogleSignInStatus.signedIn) _queue?.retryNow();
+    });
+    setState(() => _google = google);
+  }
+
+  Future<void> _setSendToGoogle(bool on) async {
+    setState(() => _sendToGoogle = on);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_googleKey, on);
+  }
+
+  /// The list lies next to the storage folder, because it names files in there.
+  Future<void> _openQueue(String base) async {
+    final uploader = _uploader = GooglePhotosUploader(
+      accessToken: () async =>
+          await _google?.accessToken() ??
+          (throw const CloudUploadException.temporary('Not ready yet')),
+    );
+    final queue = _queue = CloudQueue(
+      storageDir: Directory(p.join(base, 'storage')),
+      stateFile: File(p.join(base, 'google_photos_queue.json')),
+      uploader: uploader,
+      onChanged: () {
+        if (mounted) setState(() {});
+      },
+    );
+    if (_sendToGoogle) await queue.start();
+  }
+
+  /// Breaks off an upload in progress. The file stays listed and is sent again
+  /// after the next start.
+  Future<void> _stopQueue() async {
+    final stopped = _queue?.stop(); // before close, so no other file is begun
+    _uploader?.close();
+    await stopped;
   }
 
   Future<void> _chooseFolder() async {
@@ -91,10 +152,13 @@ class _DesktopHomeState extends State<DesktopHome> {
 
   Future<void> _toggle() async {
     if (_running) {
-      await _server!.stop();
-
-      if (mounted) {
-        setState(() => _status = 'Stopped');
+      setState(() => _stopping = true);
+      try {
+        await _server!.stop();
+        await _stopQueue();
+      } finally {
+        _stopping = false;
+        if (mounted) setState(() => _status = 'Stopped');
       }
       return;
     }
@@ -103,10 +167,13 @@ class _DesktopHomeState extends State<DesktopHome> {
     if (base == null) return;
 
     try {
+      await _openQueue(base);
       _server = EdgeServer(
         storageDir: p.join(base, 'storage'),
         resultsDir: p.join(base, 'results'),
         pairingToken: _pairingCode,
+        // Not saving the list must not disturb receiving, so errors are ignored.
+        onStored: _sendToGoogle ? (file) => _queue!.add(file).ignore() : null,
       );
 
       await _server!.start();
@@ -126,6 +193,7 @@ class _DesktopHomeState extends State<DesktopHome> {
         _status = 'Running';
       });
     } catch (e) {
+      await _stopQueue();
       if (!mounted) return;
 
       setState(() {
@@ -142,7 +210,8 @@ class _DesktopHomeState extends State<DesktopHome> {
         title: const Text('Delete all received photos?'),
         content: const Text(
           'This deletes the photos the phone sent and all unfinished uploads '
-          'from this computer. It cannot be undone. The logs are kept.\n\n'
+          'from this computer. It cannot be undone. The logs are kept. Photos '
+          'that still wait for Google Photos are not sent.\n\n'
           'Make sure that no phone is sending.',
         ),
         actions: [
@@ -161,9 +230,17 @@ class _DesktopHomeState extends State<DesktopHome> {
 
     String message;
     try {
-      message = 'Deleted ${await _server!.clearStorage()} photos';
+      await _stopQueue(); // Windows cannot delete a file that is being read
+      final deleted = await _server!.clearStorage();
+      await _queue!.clear(); // file names are used again from here
+      message = 'Deleted $deleted photos';
     } catch (e) {
       message = 'Could not delete everything: $e';
+    }
+    try {
+      if (_running) await _openQueue(_baseDir!);
+    } catch (e) {
+      message = '$message. Sending to Google Photos stopped: $e';
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -374,7 +451,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                         width: double.infinity,
                         height: 46,
                         child: FilledButton.icon(
-                          onPressed: base == null ? null : _toggle,
+                          onPressed: base == null || _stopping ? null : _toggle,
                           style: FilledButton.styleFrom(
                             backgroundColor: _running
                                 ? const Color(0xFFDC4545)
@@ -494,6 +571,17 @@ class _DesktopHomeState extends State<DesktopHome> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 20),
+                ],
+
+                if (_google case final google?) ...[
+                  _SectionCard(child: GoogleAccountPanel(
+                    account: google,
+                    sending: _sendToGoogle,
+                    onSendingChanged: _running ? null : _setSendToGoogle,
+                    items: _queue?.items ?? const [],
+                    onRetryFailed: () => _queue?.retryFailed(),
+                  )),
                   const SizedBox(height: 20),
                 ],
 
@@ -630,7 +718,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                         width: double.infinity,
                         height: 43,
                         child: OutlinedButton.icon(
-                          onPressed: _running ? _clearStorage : null,
+                          onPressed: _running && !_stopping ? _clearStorage : null,
                           style: OutlinedButton.styleFrom(
                             foregroundColor: const Color(0xFFDC4545),
                             side: const BorderSide(color: borderColor),

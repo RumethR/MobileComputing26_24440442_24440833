@@ -90,11 +90,13 @@ void main() {
   late EdgeServer server;
   late CuttingProxy proxy;
   late UploadApi api;
+  final announced = <String>[]; // what the cloud queue would get
 
   EdgeServer newServer() => EdgeServer(
         storageDir: p.join(root.path, 'storage'),
         resultsDir: p.join(root.path, 'results'),
         pairingToken: code,
+        onStored: (f) => announced.add(p.basename(f.path)),
       );
 
   UploadApi newApi([String pairing = code]) => UploadApi(EdgeConnection(
@@ -102,6 +104,7 @@ void main() {
       pairingToken: pairing));
 
   setUp(() async {
+    announced.clear();
     root = await Directory.systemTemp.createTemp('end_to_end');
     server = newServer();
     await server.start(port: 0);
@@ -180,6 +183,7 @@ void main() {
         .listSync(recursive: true)
         .where((f) => !f.path.endsWith('.json') && f is File);
     expect(files, isEmpty);
+    expect(announced, isEmpty);
   });
 
   group('chunk manager', () {
@@ -379,9 +383,11 @@ void main() {
               reason: o.message);
         }
         expect(stored(), hasLength(1));
+        expect(announced, stored(), reason: 'Google Photos gets it once');
 
         final later = await uploader().upload(one);
         expect(later.result, TransferResult.duplicate);
+        expect(announced, hasLength(1));
         expect(stored(), hasLength(1));
       });
     }
