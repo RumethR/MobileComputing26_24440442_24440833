@@ -134,11 +134,10 @@ class _GoogleAccountPanelState extends State<GoogleAccountPanel> {
               child: SwitchListTile(
                 key: const Key('send_to_google'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Send new photos to Google Photos'),
+                title: const Text('Sync new media to Google Photos'),
                 subtitle: Text(widget.onSendingChanged == null
                     ? 'Stop the server to change this.'
-                    : 'Only photos received while this is on are sent. '
-                        'Keep it off during experiment runs.'),
+                    : 'Only photos received while this is on are sent.'),
                 value: widget.sending,
                 onChanged: widget.onSendingChanged,
               ),
