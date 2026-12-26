@@ -1,6 +1,3 @@
-// These tests describe the TODO in lib/mobile/transfer/transfer_queue.dart.
-// The tests about parallel uploads and failures fail until it is done.
-
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
