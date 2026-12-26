@@ -14,11 +14,13 @@ class EdgeServer {
     required this.storageDir,
     required this.resultsDir,
     this.pairingToken, // null = pairing not required
+    this.tls, // null = plain HTTP
   });
 
   final String storageDir;
   final String resultsDir;
   final String? pairingToken;
+  final SecurityContext? tls;
 
   late final PhotoStore _photos = PhotoStore(Directory(storageDir));
 
@@ -40,7 +42,10 @@ class EdgeServer {
     await Directory(storageDir).create(recursive: true);
     await Directory(resultsDir).create(recursive: true);
     await _setAsideOldLog();
-    _server = await HttpServer.bind(InternetAddress.anyIPv4, port);
+    final context = tls;
+    _server = context == null
+        ? await HttpServer.bind(InternetAddress.anyIPv4, port)
+        : await HttpServer.bindSecure(InternetAddress.anyIPv4, port, context);
     _server!.listen(_handle);
   }
 
@@ -56,7 +61,7 @@ class EdgeServer {
 
       if (req.method == 'GET' && path == Protocol.healthPath) {
         await _json(req.response, HttpStatus.ok,
-            {'status': 'ok', 'version': Protocol.version, 'tls': false});
+            {'status': 'ok', 'version': Protocol.version, 'tls': tls != null});
         return;
       }
 
@@ -203,7 +208,7 @@ class EdgeServer {
       await f.writeAsString(
         '$id,$uploadId,${_csv(name)},$bytes,${chunkSize ?? ''},'
         '${start.toIso8601String()},'
-        '${end.toIso8601String()},$ok,false,${bytesReceived ?? bytes}\n',
+        '${end.toIso8601String()},$ok,${tls != null},${bytesReceived ?? bytes}\n',
         mode: FileMode.append,
       );
     }).catchError((_) {});

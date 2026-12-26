@@ -20,6 +20,10 @@ Base URL: `http(s)://<edge-node-lan-ip>:5000`
 | `X-Request-Id` | Yes | Unique ID per request (UUID or similar); used to merge phone and server logs |
 | `X-Pairing-Token` | Yes, except on `GET /v1/health` | 6-digit code shown on the desktop and typed on the phone |
 
+## TLS
+
+The edge node uses a self-signed certificate that it creates once and keeps. The desktop shows its fingerprint: SHA-256 of the DER certificate, as lowercase hex. The phone must compare the fingerprint of the certificate it receives with the one it trusts, and must do so before it sends the pairing code. How the fingerprint reaches the phone is to be agreed for task T7.
+
 ## Error format
 
 ```json
@@ -45,6 +49,7 @@ Response `200`:
 ```json
 { "status": "ok", "version": "0.1", "tls": false }
 ```
+`tls` is `true` when the edge node runs with TLS. It uses the same port either way, so the phone must use `https://` when TLS is on and `http://` when it is off.
 
 ### POST /v1/photos
 

@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'edge_server.dart';
 import 'pairing_code.dart';
+import 'tls_identity.dart';
 
 class DesktopHome extends StatefulWidget {
   const DesktopHome({super.key});
@@ -20,6 +21,7 @@ class DesktopHome extends StatefulWidget {
 class _DesktopHomeState extends State<DesktopHome> {
   static const _prefKey = 'base_dir';
   static const _codeKey = 'pairing_code';
+  static const _tlsKey = 'use_tls';
 
   static const Color primaryBlue = Color(0xFF2459E0);
   static const Color backgroundColor = Color(0xFFF5F7FA);
@@ -29,6 +31,8 @@ class _DesktopHomeState extends State<DesktopHome> {
   EdgeServer? _server;
   String? _baseDir;
   String? _pairingCode;
+  bool _useTls = false;
+  String? _fingerprint; // of the certificate, while running with TLS
 
   List<String> _addresses = [];
   String _status = 'Stopped';
@@ -70,6 +74,7 @@ class _DesktopHomeState extends State<DesktopHome> {
       setState(() {
         _baseDir = dir;
         _pairingCode = code;
+        _useTls = prefs.getBool(_tlsKey) ?? false;
       });
     }
   }
@@ -89,6 +94,12 @@ class _DesktopHomeState extends State<DesktopHome> {
     }
   }
 
+  Future<void> _setTls(bool on) async {
+    setState(() => _useTls = on);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_tlsKey, on);
+  }
+
   Future<void> _toggle() async {
     if (_running) {
       await _server!.stop();
@@ -103,10 +114,16 @@ class _DesktopHomeState extends State<DesktopHome> {
     if (base == null) return;
 
     try {
+      final identity = _useTls
+          ? await TlsIdentity.loadOrCreate(Directory(
+              p.join((await getApplicationSupportDirectory()).path, 'tls')))
+          : null;
+      _fingerprint = identity?.fingerprint;
       _server = EdgeServer(
         storageDir: p.join(base, 'storage'),
         resultsDir: p.join(base, 'results'),
         pairingToken: _pairingCode,
+        tls: identity?.context,
       );
 
       await _server!.start();
@@ -433,6 +450,27 @@ class _DesktopHomeState extends State<DesktopHome> {
 
                         const SizedBox(height: 14),
 
+                        if (_fingerprint case final print?) ...[
+                          const Text(
+                            'Certificate fingerprint (SHA-256)',
+                            style: TextStyle(
+                              fontSize: 13,
+                              color: secondaryText,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          SelectableText(
+                            print,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontFamily: 'Consolas',
+                              fontFamilyFallback: ['Menlo', 'monospace'],
+                              color: Color(0xFF14181F),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                        ],
+
                         for (final address in _addresses)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 10),
@@ -447,7 +485,7 @@ class _DesktopHomeState extends State<DesktopHome> {
                                 borderRadius: BorderRadius.circular(9),
                               ),
                               child: SelectableText(
-                                'http://$address:5000',
+                                '${_useTls ? 'https' : 'http'}://$address:5000',
                                 style: const TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
@@ -461,6 +499,23 @@ class _DesktopHomeState extends State<DesktopHome> {
                   ),
                   const SizedBox(height: 20),
                 ],
+
+                _SectionCard(
+                  child: Material(
+                    type: MaterialType.transparency, // the card would hide taps
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Encrypt transfers (TLS)'),
+                      subtitle: Text(_running
+                          ? 'Stop the server to change this.'
+                          : 'The phone must connect with https and trust this computer.'),
+                      value: _useTls,
+                      onChanged: _running ? null : _setTls,
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 20),
 
                 // Storage settings
                 _SectionCard(
