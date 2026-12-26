@@ -77,12 +77,12 @@ Endpoint paths, header names, constants and data models, so both sides use the s
 - The Google Photos stage runs after receipt and independently of the phone transfer, so it does not affect the transfer measurements.
 - Upload mode, chunk size and parallel files are settings on the phone, not fixed in code. Auto sends files below 8 MB whole and larger files in chunks; Always whole and Always chunked force one path for experiments ("Always whole" is the no-resume comparison for M3). Only the phone has these settings: the edge node accepts both upload paths and logs what it receives. The settings sheet is a plain functional screen and is not part of the UI design.
 - Every phone log row records the settings in use, so a run made with the wrong settings can be spotted in the results.
-- Pairing is a shared token sent in a header. In the first version it is stubbed (any token accepted, or none required).
+- Pairing is a 6-digit code sent in a header. The desktop generates and shows it, and every request except the health check needs it.
 
 ## Security
 
 - Optional TLS with a self-signed certificate. The iPhone must be set to trust the certificate. iOS 15 supports TLS 1.2, so TLS 1.3 must not be required.
-- Optional pairing token on every request.
+- A pairing code on every request except the health check.
 - Google OAuth client secrets and tokens stay out of the repo (see `.gitignore`).
 
 ## Assumptions to confirm

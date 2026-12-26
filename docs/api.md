@@ -18,7 +18,7 @@ Base URL: `http(s)://<edge-node-lan-ip>:5000`
 | Header | Required | Meaning |
 |--------|----------|---------|
 | `X-Request-Id` | Yes | Unique ID per request (UUID or similar); used to merge phone and server logs |
-| `X-Pairing-Token` | Optional (stubbed in v0.1) | Shared secret set on both sides |
+| `X-Pairing-Token` | Yes, except on `GET /v1/health` | 6-digit code shown on the desktop and typed on the phone |
 
 ## Error format
 

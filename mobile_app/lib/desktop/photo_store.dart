@@ -8,40 +8,37 @@ class PhotoStore {
 
   final Directory directory;
 
-  // TODO: RUMETH - keep both photos when two different files share a name.
-  //
-  // WHY IT MATTERS
-  // Phones reuse names: two phones, or one phone after a reset, both produce
-  // IMG_0001.JPG. The version below deletes the first photo to make room for
-  // the second, so the backup loses data. It also spoils the experiments: with
-  // parallel uploads, bytes "received" no longer equal bytes stored.
-  //
-  // WHAT TO BUILD
-  // Move [part] into [directory] under a name that is free, and return the
-  // final file. The first IMG_0001.JPG keeps its name. You choose the name of
-  // the next one.
-  //
-  // DECIDE
-  //   1. The naming rule. "IMG_0001 (1).JPG" reads well, but needs a search for
-  //      a free number. Part of the SHA-256 in the name needs no search, but is
-  //      ugly (you would have to pass the hash in).
-  //   2. How to stay correct when four uploads finish together. Dart runs one
-  //      piece of code at a time, but every `await` lets another upload run. If
-  //      you ask "is this name free?", await the answer, then rename, another
-  //      upload can take the name in between. Two ways out:
-  //        - Claim the name in one step: File.create(exclusive: true) fails if
-  //          the file exists, so only one upload can win. Then rename over it.
-  //        - Let one call in at a time, the way EdgeServer._logQueue does.
-  //
-  // PLATFORM NOTE
-  // Windows and macOS normally treat IMG_1.jpg and img_1.JPG as the same file.
-  // Linux does not. Asking the file system is safer than comparing strings.
-  //
-  // CHECK
-  //   flutter test test/desktop/photo_store_test.dart
+  /// Moves the verified [part] into [directory] and returns the final file.
+  ///
+  /// Phones reuse names, so a taken name gets a number: IMG_0001.JPG, then
+  /// IMG_0001 (1).JPG. Nothing already stored is ever replaced.
+  ///
+  /// The name is claimed by creating an empty file with `exclusive: true`,
+  /// which checks and creates in one step. Asking `exists()` first would let
+  /// another upload take the name between the question and the rename. It also
+  /// leaves the upper/lower case question to the file system, whose answer
+  /// differs between Windows, macOS and Linux.
   Future<File> store(File part, String name) async {
-    final dest = File(p.join(directory.path, name));
-    if (await dest.exists()) await dest.delete(); // loses the older photo
-    return part.rename(dest.path);
+    final claimed = await _claim(name);
+    try {
+      return await part.rename(claimed.path); // replaces the empty file
+    } catch (_) {
+      await claimed.delete(); // do not leave an empty file that looks stored
+      rethrow;
+    }
+  }
+
+  Future<File> _claim(String name) async {
+    final stem = p.basenameWithoutExtension(name);
+    final extension = p.extension(name);
+    for (var n = 0;; n++) {
+      final candidate = n == 0 ? name : '$stem ($n)$extension';
+      try {
+        return await File(p.join(directory.path, candidate))
+            .create(exclusive: true);
+      } on PathExistsException {
+        // Taken: try the next number.
+      }
+    }
   }
 }
