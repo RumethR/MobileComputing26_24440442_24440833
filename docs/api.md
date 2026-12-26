@@ -18,7 +18,7 @@ Base URL: `http(s)://<edge-node-lan-ip>:5000`
 | Header | Required | Meaning |
 |--------|----------|---------|
 | `X-Request-Id` | Yes | Unique ID per request (UUID or similar); used to merge phone and server logs |
-| `X-Pairing-Token` | Optional (stubbed in v0.1) | Shared secret set on both sides |
+| `X-Pairing-Token` | Yes, except for `GET /v1/health` | The 6-digit pairing code shown on the desktop |
 
 ## Error format
 
@@ -39,7 +39,7 @@ Base URL: `http(s)://<edge-node-lan-ip>:5000`
 
 ### GET /v1/health
 
-Check that the edge node is reachable.
+Check that the edge node is reachable. It needs no pairing code, so the connect screen then asks for the status of an upload called `none`: 404 means the code is right, 401 means it is wrong.
 
 Response `200`:
 ```json
@@ -50,7 +50,7 @@ Response `200`:
 
 Upload a whole photo or video in one request. The path is still `/v1/photos`, but it accepts any media file. Meant for small files; large files (most videos) use the chunked upload below, so a dropped connection does not restart the whole file.
 
-Headers: `X-Request-Id`, `X-Filename`, `X-Sha256`
+Headers: `X-Request-Id`, `X-Filename` (percent-encoded, because a header cannot hold every character), `X-Sha256`
 Body: raw file bytes.
 
 | Status | Body |
@@ -87,7 +87,7 @@ If the same filename, size and hash already has an unfinished upload, the server
 
 ### PUT /v1/uploads/{uploadId}/chunks?offset=N
 
-Send one chunk. Chunks of a single upload must be sent in order.
+Send one chunk of at most 16 MB. Chunks of a single upload must be sent in order. The edge node stores a chunk only when all of it has arrived, so after a cut the upload continues from the end of the last complete chunk.
 
 Headers: `X-Request-Id`
 Body: raw chunk bytes.
@@ -133,16 +133,19 @@ request_id,upload_id,filename,bytes,chunk_size,started_utc,ended_utc,verified,tl
 The phone appends one row per file to its own `client_log.csv`, using the same `request_id` values so the two logs can be merged:
 
 ```
-request_id,filename,bytes,mode,chunk_size,parallel,started_utc,ended_utc,result,bytes_sent
+request_id,filename,bytes,mode,chunk_size,parallel,started_utc,ended_utc,result,bytes_sent,retries,cut_utc,resumed_utc
 ```
 
 | Column | Meaning |
 |--------|---------|
 | `mode` | Upload mode setting in use: `auto`, `whole` or `chunked` |
 | `chunk_size` | Chunk size setting in bytes (empty if this file was sent whole) |
-| `parallel` | Parallel files setting: 1, 2 or 4 |
+| `parallel` | Files sent at the same time. Always 1 for now |
 | `result` | `ok`, `duplicate`, `hash_mismatch` or `failed` |
-| `bytes_sent` | Bytes actually sent for this file, including anything sent again after a resume or restart. `bytes_sent - bytes` is the bytes sent twice (M3) |
+| `bytes_sent` | Bytes actually sent for this file, including anything sent again after a resume or restart. This counts bytes handed to the network, so after a cut it can be slightly higher than what arrived. `bytes_sent - bytes` is the bytes sent twice (M3) |
+| `retries` | How often the connection was lost and tried again |
+| `cut_utc` | When the phone noticed the first cut (up to 8 seconds after it happened) |
+| `resumed_utc` | When the first byte went out after that cut |
 
 ## Open points for Analysis
 

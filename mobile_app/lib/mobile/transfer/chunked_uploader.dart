@@ -2,15 +2,19 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../../core/upload_models.dart';
+import 'retry.dart';
+import 'send_tally.dart';
 import 'transfer_types.dart';
 import 'upload_api.dart';
 
 /// Sends one file in chunks: start, send every chunk in order, complete.
 class ChunkedUploader implements FileUploader {
-  ChunkedUploader(this.api, {required this.chunkSize});
+  ChunkedUploader(this.api,
+      {required this.chunkSize, this.retry = const RetryPolicy()});
 
   final UploadApi api;
   final int chunkSize;
+  final RetryPolicy retry;
 
   @override
   Future<TransferOutcome> upload(TransferItem item,
@@ -18,29 +22,42 @@ class ChunkedUploader implements FileUploader {
     final tally = SendTally();
     RandomAccessFile? file;
     try {
-      final start = await api.start(
-          StartUploadRequest(
-              filename: item.name,
-              fileSize: item.size,
-              sha256: item.sha256,
-              chunkSize: chunkSize),
-          item.requestId);
-      if (start.duplicate) {
-        return const TransferOutcome(TransferResult.duplicate);
-      }
+      final source = file = await item.file.open();
 
-      file = await item.file.open();
-      await _sendChunks(
-          file, item, start.uploadId!, start.nextOffset, tally, onProgress);
+      // The edge node returns an unfinished upload of the same file if it has
+      // one. That is how sending continues after the app was restarted.
+      final start = await retry.run(
+          tally,
+          () => api.start(
+              StartUploadRequest(
+                  filename: item.name,
+                  fileSize: item.size,
+                  sha256: item.sha256,
+                  chunkSize: chunkSize),
+              item.requestId));
+      if (start.duplicate) return tally.outcome(TransferResult.duplicate);
+      final uploadId = start.uploadId!;
 
-      final verified = await api.complete(start.uploadId!, item.requestId);
-      return TransferOutcome(
-          verified ? TransferResult.ok : TransferResult.hashMismatch,
-          bytesSent: tally.bytesSent);
+      var firstTry = true;
+      final verified = await retry.run(tally, () async {
+        var offset = start.nextOffset;
+        if (!firstTry) {
+          // The connection was lost. Ask what arrived and go on from there.
+          final status = await api.status(uploadId, item.requestId);
+          offset = status.nextOffset;
+          // Finished already: only the last answer was lost.
+          if (status.state != UploadState.inProgress) {
+            return status.state == UploadState.complete;
+          }
+        }
+        firstTry = false;
+        await _sendChunks(source, item, uploadId, offset, tally, onProgress);
+        return api.complete(uploadId, item.requestId);
+      });
+      return tally
+          .outcome(verified ? TransferResult.ok : TransferResult.hashMismatch);
     } on Exception catch (e) {
-      // Retrying after a lost connection is a separate step (task T3).
-      return TransferOutcome(TransferResult.failed,
-          bytesSent: tally.bytesSent, message: '$e');
+      return tally.outcome(TransferResult.failed, message: describeError(e));
     } finally {
       await file?.close();
     }
@@ -97,10 +114,4 @@ class ChunkedUploader implements FileUploader {
     await file.setPosition(offset);
     return file.read(remaining < chunkSize ? remaining : chunkSize);
   }
-}
-
-/// Counts bytes sent for one file. It is separate from the return value so the
-/// count survives when sending fails halfway.
-class SendTally {
-  int bytesSent = 0;
 }

@@ -1,13 +1,16 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:convert/convert.dart';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
-import 'upload_session_store.dart';
 import '../core/protocol.dart';
+import '../core/upload_models.dart';
 import 'photo_store.dart';
+import 'upload_session_store.dart';
 
 class EdgeServer {
   EdgeServer({
@@ -27,6 +30,22 @@ class EdgeServer {
 
   late final UploadSessionStore uploads =
       UploadSessionStore(Directory(p.join(storageDir, 'incomplete')));
+
+  /// The chunk now arriving for each upload ID.
+  final Map<String, _IncomingChunk> _incoming = {};
+
+  /// One queue per chunked upload. Its steps run one after another, so two
+  /// connections can never append to the same .part file at once.
+  final Map<String, Future<void>> _uploadQueues = {};
+
+  int _partCounter = 0;
+
+  /// A chunk is held in memory until it is complete, so its size is limited.
+  static const _maxChunk = 16 << 20;
+
+  /// When Wi-Fi is cut, the computer may never be told. After this long without
+  /// a byte the connection counts as lost.
+  static const _silenceLimit = Duration(seconds: 60);
 
   static final _idPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
@@ -72,6 +91,15 @@ class EdgeServer {
       } else if (req.uri.pathSegments
           case ['v1', 'uploads', final id, 'status'] when req.method == 'GET') {
         await _handleStatus(req, id);
+      } else if (req.method == 'POST' && path == Protocol.uploadsPath) {
+        await _handleStart(req);
+      } else if (req.uri.pathSegments
+          case ['v1', 'uploads', final id, 'chunks'] when req.method == 'PUT') {
+        await _handleChunk(req, id);
+      } else if (req.uri.pathSegments
+          case ['v1', 'uploads', final id, 'complete']
+          when req.method == 'POST') {
+        await _handleComplete(req, id);
       } else {
         await _error(
             req.response, HttpStatus.notFound, 'NOT_FOUND', 'Unknown path');
@@ -102,24 +130,23 @@ class EdgeServer {
       return;
     }
 
-    // Keep only the base name and drop characters Windows does not allow.
-    var name = rawName.split(RegExp(r'[\\/]')).last
-        .replaceAll(RegExp(r'[:*?"<>|]'), '_')
-        .trim();
-    if (name.isEmpty || name == '.' || name == '..') {
+    final name = _safeName(_decodeHeader(rawName));
+    if (name == null) {
       await _error(req.response, HttpStatus.badRequest, 'BAD_REQUEST',
           'Invalid X-Filename');
       return;
     }
 
-    final tmp = File(p.join(storageDir, '$id.part'));
+    // A retry after a cut has the same request ID, and the lost connection may
+    // still hold the first .part file open. So every attempt gets its own file.
+    final tmp = File(p.join(storageDir, '$id-${_partCounter++}.part'));
     final sink = tmp.openWrite();
     final digestOut = AccumulatorSink<Digest>();
     final digestIn = sha256.startChunkedConversion(digestOut);
     var bytes = 0;
 
     try {
-      await for (final chunk in req) {
+      await for (final chunk in req.timeout(_silenceLimit)) {
         digestIn.add(chunk);
         sink.add(chunk);
         bytes += chunk.length;
@@ -167,20 +194,204 @@ class EdgeServer {
     }
   }
 
-  /// `GET /v1/uploads/{id}/status`: where an upload stands.
-  Future<void> _handleStatus(HttpRequest req, String id) async {
-    final s = uploads.byId(id);
-    if (s == null) {
-      await _error(
-          req.response, HttpStatus.notFound, 'NOT_FOUND', 'Unknown upload ID');
+  // --- Chunked upload ------------------------------------------------------
+
+  /// `POST /v1/uploads`: start an upload, or get an unfinished one back.
+  Future<void> _handleStart(HttpRequest req) async {
+    final StartUploadRequest body;
+    try {
+      final json = jsonDecode(await utf8.decodeStream(req));
+      final r = StartUploadRequest.fromJson(json as Map<String, dynamic>);
+      final name = _safeName(r.filename);
+      if (name == null || r.chunkSize > _maxChunk) {
+        throw const FormatException('Invalid filename or chunkSize');
+      }
+      body = StartUploadRequest(
+          filename: name,
+          fileSize: r.fileSize,
+          sha256: r.sha256,
+          chunkSize: r.chunkSize);
+    } on Object catch (e) {
+      await _error(req.response, HttpStatus.badRequest, 'BAD_REQUEST', '$e');
       return;
     }
+
+    final s = await uploads.openOrCreate(body);
+    await _dropLostChunk(s);
+    await _json(req.response, HttpStatus.created,
+        {'uploadId': s.id, 'nextOffset': s.committedOffset});
+  }
+
+  /// `PUT /v1/uploads/{id}/chunks?offset=N`: store one chunk.
+  Future<void> _handleChunk(HttpRequest req, String id) async {
+    final s = await _findUpload(req, id);
+    if (s == null) return;
+    final offset = int.tryParse(req.uri.queryParameters['offset'] ?? '');
+    if (offset == null || req.contentLength > _maxChunk) {
+      await _error(req.response, HttpStatus.badRequest, 'BAD_REQUEST',
+          'offset is required and a chunk may be at most $_maxChunk bytes');
+      return;
+    }
+
+    // Receive the whole chunk before touching the file. A chunk that is cut
+    // halfway then leaves nothing on disk to clean up.
+    final incoming = _incoming[s.id] = _IncomingChunk();
+    final buffer = BytesBuilder(copy: false);
+    try {
+      await for (final data in req.timeout(_silenceLimit)) {
+        if (incoming.dropped) break; // the phone already gave up on this one
+        incoming.bytes += data.length;
+        buffer.add(data);
+        if (buffer.length > _maxChunk) {
+          throw const FormatException('Chunk too large');
+        }
+      }
+    } on Object {
+      if (!incoming.dropped) await _dropLostChunk(s);
+      rethrow;
+    }
+
+    final stored = await _inOrder(s, () async {
+      if (incoming.dropped) return false;
+      _incoming.remove(s.id);
+      final bytes = buffer.takeBytes();
+      final fits = s.state == UploadState.inProgress &&
+          offset == s.committedOffset &&
+          offset + bytes.length <= s.size;
+      if (!fits) {
+        s.bytesReceived += bytes.length; // it crossed the network all the same
+        return false;
+      }
+      await uploads
+          .partFile(s)
+          .writeAsBytes(bytes, mode: FileMode.append, flush: true);
+      await uploads.chunkStored(s, bytes.length);
+      return true;
+    });
+
+    await _json(
+        req.response,
+        stored ? HttpStatus.ok : HttpStatus.conflict,
+        stored
+            ? {'nextOffset': s.committedOffset}
+            : _offsetMismatch(s));
+  }
+
+  /// `GET /v1/uploads/{id}/status`: where an upload stands. The phone asks this
+  /// after a lost connection.
+  Future<void> _handleStatus(HttpRequest req, String id) async {
+    final s = await _findUpload(req, id);
+    if (s == null) return;
+    await _dropLostChunk(s);
     await _json(req.response, HttpStatus.ok, {
       'uploadId': s.id,
       'size': s.size,
       'nextOffset': s.committedOffset,
       'state': s.state.wire,
     });
+  }
+
+  /// `POST /v1/uploads/{id}/complete`: check the hash and store the file.
+  Future<void> _handleComplete(HttpRequest req, String id) async {
+    final s = await _findUpload(req, id);
+    if (s == null) return;
+    final requestId = req.headers.value(Protocol.hRequestId);
+    if (requestId == null || !_idPattern.hasMatch(requestId)) {
+      await _error(req.response, HttpStatus.badRequest, 'BAD_REQUEST',
+          'X-Request-Id is missing or invalid');
+      return;
+    }
+
+    await _inOrder(s, () async {
+      // If the answer to an earlier complete was lost, the state is no longer
+      // inProgress and the same answer is given again.
+      if (s.state != UploadState.inProgress || s.committedOffset != s.size) {
+        return;
+      }
+      final part = uploads.partFile(s);
+      final actual = await sha256.bind(part.openRead()).first;
+      final ok = '$actual' == s.sha256;
+      if (ok) {
+        await _photos.store(part, s.filename);
+      } else {
+        await part.delete();
+      }
+      await uploads.finish(s, ok ? UploadState.complete : UploadState.failed);
+      _log(requestId, s.filename, s.size, s.startedUtc, DateTime.now().toUtc(),
+          ok,
+          uploadId: s.id,
+          chunkSize: s.chunkSize);
+    });
+    if (s.state != UploadState.inProgress) _uploadQueues.remove(s.id);
+
+    switch (s.state) {
+      case UploadState.complete:
+        await _json(req.response, HttpStatus.created,
+            {'bytes': s.size, 'sha256': s.sha256, 'verified': true});
+      case UploadState.failed:
+        await _json(req.response, HttpStatus.unprocessableEntity, {
+          'error': 'SHA-256 of received bytes does not match',
+          'code': 'HASH_MISMATCH',
+          'verified': false,
+        });
+      case UploadState.inProgress:
+        await _json(req.response, HttpStatus.conflict, _offsetMismatch(s));
+    }
+  }
+
+  Map<String, Object> _offsetMismatch(UploadSession s) => {
+        'error': 'Expected the next byte at ${s.committedOffset}',
+        'code': 'OFFSET_MISMATCH',
+        'nextOffset': s.committedOffset,
+      };
+
+  /// Answers 404 and returns null if there is no such upload.
+  Future<UploadSession?> _findUpload(HttpRequest req, String id) async {
+    final s = uploads.byId(id);
+    if (s == null) {
+      await _error(
+          req.response, HttpStatus.notFound, 'NOT_FOUND', 'Unknown upload ID');
+    }
+    return s;
+  }
+
+  /// Runs [step] after every earlier step of the same upload has finished.
+  Future<T> _inOrder<T>(UploadSession s, Future<T> Function() step) {
+    final result = (_uploadQueues[s.id] ?? Future.value()).then((_) => step());
+    _uploadQueues[s.id] = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  /// Gives up on a chunk that was cut halfway. Called when the connection
+  /// breaks, and when the phone is back before the computer noticed the break.
+  Future<void> _dropLostChunk(UploadSession s) => _inOrder(s, () async {
+        final lost = _incoming.remove(s.id);
+        if (lost == null) return;
+        lost.dropped = true;
+        await uploads.chunkInterrupted(s, lost.bytes);
+      });
+
+  // --- File names ----------------------------------------------------------
+
+  /// The phone percent-encodes X-Filename, because a header cannot hold every
+  /// character. A name sent without encoding is used as it is.
+  String _decodeHeader(String value) {
+    try {
+      return Uri.decodeComponent(value);
+    } on Object {
+      return value;
+    }
+  }
+
+  /// Keeps only the base name and drops characters Windows does not allow.
+  /// Returns null if nothing usable is left.
+  String? _safeName(String raw) {
+    final name = raw
+        .split(RegExp(r'[\\/]'))
+        .last
+        .replaceAll(RegExp(r'[\x00-\x1f:*?"<>|]'), '_')
+        .trim();
+    return name.isEmpty || name == '.' || name == '..' ? null : name;
   }
 
   // --- CSV metrics log -----------------------------------------------------
@@ -232,4 +443,12 @@ class EdgeServer {
     res.write(jsonEncode(body));
     await res.close();
   }
+}
+
+/// A chunk whose bytes are still arriving.
+class _IncomingChunk {
+  int bytes = 0;
+
+  /// Set when the phone has moved on. Late bytes must then be ignored.
+  bool dropped = false;
 }
