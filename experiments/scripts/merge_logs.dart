@@ -139,6 +139,9 @@ List<Map<String, Object>> mergeM1(List<List<Row>> runs,
           if (_mediaSet(run) != usual) 'not the usual media set',
           if (run.first['mode'] != 'chunked') 'mode is not chunked',
           if (run.any((r) => r['retries'] != '0')) 'connection was lost',
+          // Less than the file means that an older upload was continued.
+          if (run.any((r) => r['bytes_sent'] != r['bytes']))
+            'the phone did not send each file exactly once',
           for (final r in run)
             ..._fileProblems(r, server[r['request_id']] ?? []),
         };
