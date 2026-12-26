@@ -186,11 +186,15 @@ class EdgeServer {
   // --- CSV metrics log -----------------------------------------------------
 
   static const _logHeader = 'request_id,upload_id,filename,bytes,chunk_size,'
-      'started_utc,ended_utc,verified,tls';
+      'started_utc,ended_utc,verified,tls,bytes_received';
 
   /// [uploadId] and [chunkSize] stay empty for whole-file uploads.
+  ///
+  /// [bytesReceived] is every byte that arrived, counting repeats. Chunked
+  /// uploads pass [UploadSession.bytesReceived]. A whole-file request cannot
+  /// repeat bytes, so there it equals [bytes].
   void _log(String id, String name, int bytes, DateTime start, DateTime end,
-      bool ok, {String uploadId = '', int? chunkSize}) {
+      bool ok, {String uploadId = '', int? chunkSize, int? bytesReceived}) {
     _logQueue = _logQueue.then((_) async {
       final f = File(p.join(resultsDir, 'server_log.csv'));
       if (!await f.exists()) {
@@ -199,7 +203,7 @@ class EdgeServer {
       await f.writeAsString(
         '$id,$uploadId,${_csv(name)},$bytes,${chunkSize ?? ''},'
         '${start.toIso8601String()},'
-        '${end.toIso8601String()},$ok,false\n',
+        '${end.toIso8601String()},$ok,false,${bytesReceived ?? bytes}\n',
         mode: FileMode.append,
       );
     }).catchError((_) {});
