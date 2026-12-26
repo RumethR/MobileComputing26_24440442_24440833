@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import 'sync_progress_view.dart';
 import 'transfer/chunked_uploader.dart';
 import 'transfer/client_log.dart';
+import 'transfer/manifest_client.dart';
 import 'transfer/prepare.dart';
 import 'transfer/routing_uploader.dart';
 import 'transfer/sync_controller.dart';
@@ -30,6 +31,7 @@ class SendPage extends StatefulWidget {
 
 class _SendPageState extends State<SendPage> {
   late final UploadApi _api = UploadApi(widget.connection);
+  late final ManifestClient _manifest = ManifestClient(widget.connection);
   SyncController? _controller;
   File? _logFile;
   String? _error;
@@ -47,6 +49,7 @@ class _SendPageState extends State<SendPage> {
   void dispose() {
     _controller?.dispose();
     _api.close();
+    _manifest.close();
     super.dispose();
   }
 
@@ -64,8 +67,9 @@ class _SendPageState extends State<SendPage> {
       }
 
       final controller = SyncController(
-        // Skipping stored files needs the manifest from the edge node (T4).
-        fetchManifest: () async => const <String>{},
+        fetchManifest: () => _manifest
+            .fetch(items.first.requestId)
+            .timeout(const Duration(seconds: 15)),
         uploader: LoggingUploader(
           RoutingUploader(
             settings: settings,
@@ -81,8 +85,17 @@ class _SendPageState extends State<SendPage> {
         _controller = controller;
         _logFile = log.file;
       });
-      await controller.run(items,
-          parallel: settings.parallel, onOutcome: _showResult);
+      final skippedRows = <Future<void>>[];
+      await controller.run(items, parallel: settings.parallel,
+          onOutcome: (item, outcome) {
+        // Skipped before anything was sent, so no uploader logged it.
+        if (controller.phase == SyncPhase.checking) {
+          skippedRows.add(log.addSkipped(item,
+              settings: settings, parallel: settings.parallel));
+        }
+        _showResult(item, outcome);
+      });
+      await Future.wait(skippedRows);
     } on Object catch (e) {
       _error = 'Could not send the files: $e';
     }
@@ -93,7 +106,7 @@ class _SendPageState extends State<SendPage> {
     if (!mounted) return;
     final text = switch (outcome.result) {
       TransferResult.ok => 'Arrived and verified',
-      TransferResult.duplicate => 'Skipped, picked twice',
+      TransferResult.duplicate => 'Skipped, already on the computer',
       TransferResult.hashMismatch => 'Damaged on the way, not stored',
       TransferResult.failed => 'Failed. ${outcome.message ?? ''}',
     };

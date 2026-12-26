@@ -135,6 +135,41 @@ class _DesktopHomeState extends State<DesktopHome> {
     }
   }
 
+  Future<void> _clearStorage() async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete all received photos?'),
+        content: const Text(
+          'This deletes the photos the phone sent and all unfinished uploads '
+          'from this computer. It cannot be undone. The logs are kept.\n\n'
+          'Make sure that no phone is sending.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true) return;
+
+    String message;
+    try {
+      message = 'Deleted ${await _server!.clearStorage()} photos';
+    } catch (e) {
+      message = 'Could not delete everything: $e';
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final base = _baseDir;
@@ -581,6 +616,31 @@ class _DesktopHomeState extends State<DesktopHome> {
                           ),
                           label: const Text(
                             'Change storage folder',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 10),
+
+                      SizedBox(
+                        width: double.infinity,
+                        height: 43,
+                        child: OutlinedButton.icon(
+                          onPressed: _running ? _clearStorage : null,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFDC4545),
+                            side: const BorderSide(color: borderColor),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(9),
+                            ),
+                          ),
+                          icon: const Icon(Icons.delete_outline, size: 18),
+                          label: const Text(
+                            'Delete received photos',
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w600,

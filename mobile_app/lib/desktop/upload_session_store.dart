@@ -165,6 +165,14 @@ class UploadSessionStore {
     await _save(s);
   }
 
+  /// Forgets every upload and deletes its files.
+  Future<void> clear() async {
+    await _lastSave;
+    _sessions.clear();
+    if (await directory.exists()) await directory.delete(recursive: true);
+    await directory.create(recursive: true);
+  }
+
   Future<void> _recoverAndSave(UploadSession s) async {
     s.committedOffset = await _recover(s);
     await _save(s);

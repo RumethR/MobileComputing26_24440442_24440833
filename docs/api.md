@@ -56,12 +56,12 @@ Body: raw file bytes.
 | Status | Body |
 |--------|------|
 | 201 | `{ "bytes": 123456, "sha256": "<hex>", "verified": true, "duplicate": false }` |
-| 200 | Same shape with `"duplicate": true`; the photo was already stored, nothing new written |
+| 200 | Same shape with `"duplicate": true`; the photo was already stored, nothing new written. The answer comes after the whole body, so a phone saves bytes by asking for the manifest first |
 | 422 | `{ "error": "...", "code": "HASH_MISMATCH", "bytes": 123456, "sha256": "<actual hex>", "verified": false }` |
 
 ### GET /v1/manifest
 
-Return the hashes of all photos the edge node already has, so the phone can skip them.
+Return the hashes of all photos the edge node already has, so the phone can skip them. A photo that was deleted from the storage folder by hand is left out, so the phone sends it again.
 
 Response `200`:
 ```json

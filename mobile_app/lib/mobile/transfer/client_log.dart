@@ -47,6 +47,18 @@ class ClientLog {
     return write;
   }
 
+  /// The row of a file the edge node already had. It never reaches an uploader,
+  /// so [LoggingUploader] cannot write it.
+  Future<void> addSkipped(TransferItem item,
+      {required TransferSettings settings, required int parallel}) {
+    final now = DateTime.now().toUtc();
+    return add(item, const TransferOutcome(TransferResult.duplicate),
+        settings: settings,
+        parallel: parallel,
+        startedUtc: now,
+        endedUtc: now);
+  }
+
   static String _csv(String s) => s.contains(RegExp('[,"\n]'))
       ? '"${s.replaceAll('"', '""')}"'
       : s;

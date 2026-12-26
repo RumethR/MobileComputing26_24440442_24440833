@@ -12,8 +12,10 @@ import 'package:photo_bridge/core/upload_models.dart';
 import 'package:photo_bridge/desktop/edge_server.dart';
 import 'package:photo_bridge/mobile/transfer/chunked_uploader.dart';
 import 'package:photo_bridge/mobile/transfer/client_log.dart';
+import 'package:photo_bridge/mobile/transfer/manifest_client.dart';
 import 'package:photo_bridge/mobile/transfer/prepare.dart';
 import 'package:photo_bridge/mobile/transfer/retry.dart';
+import 'package:photo_bridge/mobile/transfer/sync_controller.dart';
 import 'package:photo_bridge/mobile/transfer/transfer_settings.dart';
 import 'package:photo_bridge/mobile/transfer/transfer_types.dart';
 import 'package:photo_bridge/mobile/transfer/upload_api.dart';
@@ -115,10 +117,11 @@ void main() {
     await root.delete(recursive: true);
   });
 
-  Future<TransferItem> video(int size, {String name = 'IMG_0001.MOV'}) async {
-    final random = Random(1);
+  Future<TransferItem> video(int size,
+      {String name = 'IMG_0001.MOV', int seed = 1}) async {
+    final random = Random(seed);
     final dir = await Directory(p.join(root.path, 'phone')).create();
-    final file = await File(p.join(dir.path, 'video'))
+    final file = await File(p.join(dir.path, 'video$seed'))
         .writeAsBytes([for (var i = 0; i < size; i++) random.nextInt(256)]);
     return prepareItem(file, name);
   }
@@ -313,6 +316,118 @@ void main() {
     expect(second.result, TransferResult.ok, reason: second.message);
     expect(second.bytesSent, lessThan(item.size * 0.6));
     await expectStored(item);
+  });
+
+  group('deduplication', () {
+    ManifestClient manifest() {
+      final client = ManifestClient(api.connection);
+      addTearDown(client.close);
+      return client;
+    }
+
+    List<String> stored() => [
+          for (final f in Directory(p.join(root.path, 'storage')).listSync())
+            if (f is File && !f.path.endsWith('.txt')) p.basename(f.path)
+        ]..sort();
+
+    final uploaders = {
+      'whole': () => WholeUploader(api, retry: retry),
+      'chunked': () => ChunkedUploader(api, chunkSize: 256 << 10, retry: retry),
+    };
+
+    for (final MapEntry(key: mode, value: uploader) in uploaders.entries) {
+      test('$mode: four files at once, then a repeat sync', () async {
+        final items = [
+          for (var i = 1; i <= 4; i++)
+            await video(mb + i, name: 'IMG_0001.MOV', seed: i)
+        ];
+        Future<SyncController> sync() async {
+          final controller = SyncController(
+              fetchManifest: () => manifest().fetch('r'),
+              uploader: uploader());
+          await controller.run(items, parallel: 4);
+          return controller;
+        }
+
+        final first = await sync();
+        expect((first.sent, first.skipped, first.failed), (4, 0, 0));
+        expect(stored(), hasLength(4));
+
+        // The index must survive a restart.
+        await server.stop();
+        server = newServer();
+        await server.start(port: 0);
+        proxy.target = server.port!;
+        final again = await sync();
+        expect((again.sent, again.skipped, again.failed), (0, 4, 0));
+
+        final rows = await serverLog();
+        expect(rows, hasLength(4), reason: 'the repeat sync sent nothing');
+        expect({for (final r in rows) r['request_id']},
+            {for (final i in items) i.requestId});
+        expect([for (final r in rows) r['verified']], everyElement('true'));
+      });
+
+      test('$mode: two copies at the same time are stored once', () async {
+        final one = await video(mb, name: 'a.MOV');
+        final two = await prepareItem(one.file, 'b.MOV');
+        final outcomes = await Future.wait(
+            [uploader().upload(one), uploader().upload(two)]);
+        for (final o in outcomes) {
+          expect(o.result,
+              isIn([TransferResult.ok, TransferResult.duplicate]),
+              reason: o.message);
+        }
+        expect(stored(), hasLength(1));
+
+        final later = await uploader().upload(one);
+        expect(later.result, TransferResult.duplicate);
+        expect(stored(), hasLength(1));
+      });
+    }
+
+    test('a photo deleted by hand is asked for again', () async {
+      final item = await video(1000);
+      await WholeUploader(api, retry: retry).upload(item);
+      expect(await manifest().fetch('r'), {item.sha256});
+      await File(p.join(root.path, 'storage', item.name)).delete();
+      expect(await manifest().fetch('r'), isEmpty);
+      final again = await WholeUploader(api, retry: retry).upload(item);
+      expect(again.result, TransferResult.ok);
+      await expectStored(item);
+    });
+
+    test('clearing removes received photos and nothing else', () async {
+      final item = await video(mb);
+      await WholeUploader(api, retry: retry).upload(item);
+      final half = await video(mb, seed: 2);
+      final request = StartUploadRequest(
+          filename: half.name,
+          fileSize: half.size,
+          sha256: half.sha256,
+          chunkSize: 1000);
+      final id = (await api.start(request, 'r')).uploadId!;
+      await api.putChunk(id, 0,
+          Uint8List.sublistView(await half.file.readAsBytes(), 0, 1000), 'r');
+      final own = File(p.join(root.path, 'storage', 'mine.jpg'));
+      await own.writeAsString('not from the phone');
+
+      expect(await server.clearStorage(), 1);
+      expect(stored(), ['mine.jpg']);
+      expect(await manifest().fetch('r'), isEmpty);
+      expect((await api.start(request, 'r')).nextOffset, 0,
+          reason: 'the unfinished upload is gone too');
+      expect((await WholeUploader(api, retry: retry).upload(item)).result,
+          TransferResult.ok);
+    });
+
+    test('a skipped file gets its row in the phone log', () async {
+      final log = ClientLog(File(p.join(root.path, 'client_log.csv')));
+      await log.addSkipped(await video(1000),
+          settings: const TransferSettings(), parallel: 2);
+      final row = (await log.file.readAsLines())[1].split(',');
+      expect(row.sublist(8, 10), ['duplicate', '0']);
+    });
   });
 
   test('the phone log row carries the settings and the request ID', () async {

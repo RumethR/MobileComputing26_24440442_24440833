@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import '../core/protocol.dart';
 import '../core/upload_models.dart';
+import 'hash_index.dart';
 import 'photo_store.dart';
 import 'upload_session_store.dart';
 
@@ -24,6 +25,8 @@ class EdgeServer {
   final String? pairingToken;
 
   late final PhotoStore _photos = PhotoStore(Directory(storageDir));
+  late final HashIndex _index = HashIndex(Directory(storageDir));
+  Future<void> _storeQueue = Future.value(); // one photo at a time
 
   HttpServer? _server;
   Future<void> _logQueue = Future.value(); // serialises CSV writes
@@ -59,6 +62,7 @@ class EdgeServer {
     await Directory(storageDir).create(recursive: true);
     await Directory(resultsDir).create(recursive: true);
     await _setAsideOldLog();
+    await _index.load();
     _server = await HttpServer.bind(InternetAddress.anyIPv4, port);
     _server!.listen(_handle);
   }
@@ -86,7 +90,11 @@ class EdgeServer {
         return;
       }
 
-      if (req.method == 'POST' && path == Protocol.photosPath) {
+      if (req.method == 'GET' && path == Protocol.manifestPath) {
+        final hashes = await _index.hashes();
+        await _json(req.response, HttpStatus.ok,
+            {'count': hashes.length, 'hashes': [...hashes]});
+      } else if (req.method == 'POST' && path == Protocol.photosPath) {
         await _handleUpload(req);
       } else if (req.uri.pathSegments
           case ['v1', 'uploads', final id, 'status'] when req.method == 'GET') {
@@ -168,8 +176,9 @@ class EdgeServer {
     final ok = expected == actual;
     final ended = DateTime.now().toUtc();
 
+    var duplicate = false;
     if (ok) {
-      await _photos.store(tmp, name);
+      duplicate = !await _storeOnce(tmp, name, actual);
     } else {
       await tmp.delete();
     }
@@ -177,11 +186,12 @@ class EdgeServer {
     _log(id, name, bytes, started, ended, ok);
 
     if (ok) {
-      await _json(req.response, HttpStatus.created, {
+      await _json(
+          req.response, duplicate ? HttpStatus.ok : HttpStatus.created, {
         'bytes': bytes,
         'sha256': actual,
         'verified': true,
-        'duplicate': false,
+        'duplicate': duplicate,
       });
     } else {
       await _json(req.response, HttpStatus.unprocessableEntity, {
@@ -213,6 +223,11 @@ class EdgeServer {
           chunkSize: r.chunkSize);
     } on Object catch (e) {
       await _error(req.response, HttpStatus.badRequest, 'BAD_REQUEST', '$e');
+      return;
+    }
+
+    if (await _index.has(body.sha256)) {
+      await _json(req.response, HttpStatus.ok, {'duplicate': true});
       return;
     }
 
@@ -304,7 +319,7 @@ class EdgeServer {
       final actual = await sha256.bind(part.openRead()).first;
       final ok = '$actual' == s.sha256;
       if (ok) {
-        await _photos.store(part, s.filename);
+        await _storeOnce(part, s.filename, s.sha256);
       } else {
         await part.delete();
       }
@@ -381,6 +396,40 @@ class EdgeServer {
         await _append(s, lost);
         await uploads.chunkInterrupted(s, length);
       });
+
+  // --- Deduplication -------------------------------------------------------
+
+  /// Stores the verified [part], or deletes it and returns false if the same
+  /// photo is stored already.
+  ///
+  /// Photos take turns here. If two copies arrive on two connections, both are
+  /// new when they start. Checking and adding in one turn lets only the first
+  /// one in.
+  Future<bool> _storeOnce(File part, String name, String hash) =>
+      _inTurn(() async {
+        if (await _index.has(hash)) {
+          await part.delete();
+          return false;
+        }
+        final stored = await _photos.store(part, name);
+        await _index.add(hash, p.basename(stored.path));
+        return true;
+      });
+
+  /// Deletes every received photo, the index and all unfinished uploads, so an
+  /// experiment run starts empty. The logs stay. Returns the number of photos.
+  /// Do not call it while a phone is sending.
+  Future<int> clearStorage() => _inTurn(() async {
+        await uploads.clear();
+        _uploadQueues.clear();
+        return _index.clear();
+      });
+
+  Future<T> _inTurn<T>(Future<T> Function() step) {
+    final result = _storeQueue.then((_) => step());
+    _storeQueue = result.then((_) {}, onError: (_) {});
+    return result;
+  }
 
   // --- File names ----------------------------------------------------------
 
