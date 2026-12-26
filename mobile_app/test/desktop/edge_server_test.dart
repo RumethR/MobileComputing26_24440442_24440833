@@ -54,6 +54,8 @@ void main() {
     expect(await upload(), HttpStatus.unauthorized);
     expect(await upload(code: '999999'), HttpStatus.unauthorized);
     expect(await upload(code: '012345'), HttpStatus.created);
+    expect(await File(p.join(root.path, 'storage', 'a.jpg')).exists(), isTrue,
+        reason: 'nobody listens to onStored here');
   });
 
   test('the log has the columns from docs/api.md', () async {
@@ -66,6 +68,21 @@ void main() {
     expect(lines[1].split(','), hasLength(10));
     expect(lines[1], startsWith('r1,,a.jpg,3,,'));
     expect(lines[1], endsWith(',true,false,3'));
+  });
+
+  test('every verified file is announced, a rejected one is not', () async {
+    await server.stop();
+    final stored = <String>[];
+    server = EdgeServer(
+      storageDir: p.join(root.path, 'storage'),
+      resultsDir: p.join(root.path, 'results'),
+      pairingToken: '012345',
+      onStored: (f) => stored.add(p.basename(f.path)),
+    );
+    await server.start(port: 0);
+    await upload(code: '999999');
+    await upload(code: '012345');
+    expect(stored, ['a.jpg']);
   });
 
   test('a log with the old columns is set aside, not mixed', () async {

@@ -15,12 +15,17 @@ class EdgeServer {
     required this.resultsDir,
     this.pairingToken, // null = pairing not required
     this.tls, // null = plain HTTP
+    this.onStored,
   });
 
   final String storageDir;
   final String resultsDir;
   final String? pairingToken;
   final SecurityContext? tls;
+
+  /// Called with every verified file, after it is in the storage folder. The
+  /// cloud queue starts here. The phone does not wait for it.
+  final void Function(File stored)? onStored;
 
   late final PhotoStore _photos = PhotoStore(Directory(storageDir));
 
@@ -147,7 +152,10 @@ class EdgeServer {
     final ended = DateTime.now().toUtc();
 
     if (ok) {
-      await _photos.store(tmp, name);
+      // Stored first, on its own line: `onStored?.call(await ...)` would skip the
+      // storing whenever nobody listens.
+      final stored = await _photos.store(tmp, name);
+      onStored?.call(stored);
     } else {
       await tmp.delete();
     }
