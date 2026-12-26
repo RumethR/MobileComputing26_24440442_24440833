@@ -14,6 +14,7 @@ class UploadSession {
     required this.size,
     required this.sha256,
     required this.chunkSize,
+    required this.startedUtc,
     this.committedOffset = 0,
     this.bytesReceived = 0,
     this.state = UploadState.inProgress,
@@ -24,6 +25,9 @@ class UploadSession {
   final int size;
   final String sha256;
   int chunkSize;
+
+  /// When the upload was first started, for the server log.
+  final DateTime startedUtc;
 
   /// End of the last chunk that arrived completely. This is the `nextOffset`
   /// the phone is told.
@@ -42,6 +46,7 @@ class UploadSession {
         size: j['size'] as int,
         sha256: j['sha256'] as String,
         chunkSize: j['chunkSize'] as int,
+        startedUtc: DateTime.parse(j['startedUtc'] as String),
         committedOffset: j['committedOffset'] as int,
         bytesReceived: j['bytesReceived'] as int,
         state: UploadState.fromWire(j['state'] as String),
@@ -53,6 +58,7 @@ class UploadSession {
         'size': size,
         'sha256': sha256,
         'chunkSize': chunkSize,
+        'startedUtc': startedUtc.toIso8601String(),
         'committedOffset': committedOffset,
         'bytesReceived': bytesReceived,
         'state': state.wire,
@@ -129,6 +135,7 @@ class UploadSessionStore {
       size: r.fileSize,
       sha256: r.sha256,
       chunkSize: r.chunkSize,
+      startedUtc: DateTime.now().toUtc(),
     );
     // Added before the first await, so a second request cannot slip in between
     // and create the same upload again.
@@ -156,6 +163,14 @@ class UploadSessionStore {
   Future<void> finish(UploadSession s, UploadState state) async {
     s.state = state;
     await _save(s);
+  }
+
+  /// Forgets every upload and deletes its files.
+  Future<void> clear() async {
+    await _lastSave;
+    _sessions.clear();
+    if (await directory.exists()) await directory.delete(recursive: true);
+    await directory.create(recursive: true);
   }
 
   Future<void> _recoverAndSave(UploadSession s) async {

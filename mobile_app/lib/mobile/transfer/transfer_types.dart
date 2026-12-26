@@ -34,12 +34,27 @@ enum TransferResult { ok, duplicate, hashMismatch, failed }
 
 /// What happened to one file. This is what the phone log is written from.
 class TransferOutcome {
-  const TransferOutcome(this.result, {this.bytesSent = 0, this.message});
+  const TransferOutcome(
+    this.result, {
+    this.bytesSent = 0,
+    this.message,
+    this.retries = 0,
+    this.cutUtc,
+    this.resumedUtc,
+  });
 
   final TransferResult result;
 
   /// Bytes put on the wire for this file, counting anything sent twice.
   final int bytesSent;
+
+  /// How often the connection was lost and tried again.
+  final int retries;
+
+  /// When the phone noticed the first cut, and when the first byte went out
+  /// after it.
+  final DateTime? cutUtc;
+  final DateTime? resumedUtc;
 
   /// For the user and for debugging.
   final String? message;
