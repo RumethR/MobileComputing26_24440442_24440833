@@ -37,7 +37,7 @@ Both clients live in one Flutter project (`mobile_app/`), with one entry point e
 | Uploader | Single-file and chunked upload, resume from the server's next offset, 1/2/4 parallel files |
 | Sync planner | Fetch the manifest and skip photos the edge node already has |
 | Security option | Pairing code, sent as a token with every request |
-| Metrics | Timings, CPU, memory, energy; CSV output |
+| Metrics | Timings, bytes sent and retries for each file; CSV output |
 | Transfer settings | Sheet behind a gear icon in the header: upload mode (Auto / Always whole / Always chunked), chunk size (256 KB / 1 MB / 4 MB), parallel files (1 / 2 / 4). Saved with `shared_preferences`. Used to run experiments without rebuilding the app |
 
 ### Edge node 

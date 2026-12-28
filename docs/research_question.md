@@ -17,7 +17,6 @@ No physical iOS device was available to the team. The mobile client is developed
 1. Which combination of chunk size and parallel connections gives the highest throughput?
 2. How much time and data does deduplication save on a repeat sync?
 3. How quickly, and at what data cost, does a transfer recover after the connection is cut?
-4. How much CPU and memory does the client use during a sync (measured on the simulator host, see Limitations)?
 
 ## Objectives
 
@@ -25,7 +24,7 @@ No physical iOS device was available to the team. The mobile client is developed
 - O2. Support chunked, resumable upload and hash-based deduplication.
 - O3. Protect the edge node with a pairing code.
 - O4. Forward received photos from the edge node to Google Photos.
-- O5. Measure the four measures below and explain the results.
+- O5. Measure the three measures below and explain the results.
 
 ## Test environment
 
@@ -43,9 +42,8 @@ No physical iOS device was available to the team. The mobile client is developed
 | M1 | Throughput and total transfer time | MB/s, seconds | Phone and server logs | 1 | Relative comparisons valid; absolute values reflect the simulator host |
 | M2 | Sync time and bytes sent, first sync vs repeat sync (deduplication) | seconds, MB, files skipped | Phone and server logs | 2 | Bytes and photos skipped fully valid; times relative |
 | M3 | Resume time and bytes re-sent after a connection cut | seconds, bytes | Phone log, server log | 3 | Bytes re-sent fully valid; resume time relative |
-| M4 | Client resource use during sync: CPU, memory | %, MB | Xcode Instruments | 4 | Simulator host values only; not representative of an iPhone |
 
-Energy use is not measured, because the simulator does not provide it. If a physical iOS device becomes available, energy can be added to M4.
+Energy use is not measured, because the simulator does not provide it.
 
 ## Experimental variables
 
@@ -60,14 +58,13 @@ Energy use is not measured, because the simulator does not provide it. If a phys
 
 Status: proposed 2026-12-15 by Rumeth Randombage, for review with Tihara Jayawickrama.
 
-The spec asks for at least two measured characteristics, explained well. Running every measure above, for every variable, 5 times each, is more runs than we can analyse properly. So the report focuses on the measures below. The others stay in the Measures table, but we measure them only if time allows.
+The spec asks for at least two measured characteristics, explained well. Running every measure above, for every variable, 5 times each, is more runs than we can analyse properly. So the report focuses on the measures below.
 
 | Priority | Measure | Question it answers | Experiment |
 |----------|---------|---------------------|------------|
 | Primary | M1: throughput and total transfer time vs chunk size and parallel connections | Sub-question 1 | Chunk size {256 KB, 1 MB, 4 MB} × parallel connections {1, 2, 4}, fixed media set that includes large videos, 5 runs each (45 runs) |
 | Primary | M3: resume after a connection cut | Sub-question 3 | Cut the connection partway through a large file (a video); record time until the transfer resumes and bytes sent twice; compare resume against restarting the file from zero |
 | Secondary | M2: deduplication on a repeat sync | Sub-question 2 | First sync vs repeat sync of the same set (and a set with about half the photos already stored); record photos skipped, bytes sent and sync time |
-| Optional | M4 (client CPU and memory) | Sub-question 4 | Only if time allows after the above |
 
 Why these:
 
@@ -86,7 +83,7 @@ Why these:
 
 ## Limitations
 
-- **No physical iOS device.** The mobile client was developed and tested in the Xcode iOS Simulator. Client-side measurements (CPU, memory, throughput) therefore reflect the host Mac and its network connection, not an iPhone 6s/7-class device, and energy use could not be measured. Server-side measures (bytes received, bytes re-sent, resume behaviour, integrity) and relative comparisons between configurations remain valid, but absolute performance on a real older iPhone is not claimed.
+- **No physical iOS device.** The mobile client was developed and tested in the Xcode iOS Simulator. Client-side measurements (times and throughput) therefore reflect the host Mac and its network connection, not an iPhone 6s/7-class device, and energy use could not be measured. Server-side measures (bytes received, bytes re-sent, resume behaviour, integrity) and relative comparisons between configurations remain valid, but absolute performance on a real older iPhone is not claimed.
 - **Simulator photo library.** The simulator's library is not a real camera roll. Metadata preservation is checked with test photos and videos added to the simulator, and not with files captured by a real iPhone camera.
 - **Local Wi-Fi only.** No internet-path or mobile-data testing.
 - **Environment dependence.** Results depend on the Wi-Fi router, the Mac and the desktop machine.
