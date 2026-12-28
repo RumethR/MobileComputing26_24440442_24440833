@@ -18,11 +18,16 @@ class EdgeServer {
     required this.storageDir,
     required this.resultsDir,
     this.pairingToken, // null = pairing not required
+    this.onStored,
   });
 
   final String storageDir;
   final String resultsDir;
   final String? pairingToken;
+
+  /// Called once for every new photo, whole or chunked, after it is in the
+  /// storage folder. The cloud queue starts here. The phone does not wait for it.
+  final void Function(File stored)? onStored;
 
   late final PhotoStore _photos = PhotoStore(Directory(storageDir));
   late final HashIndex _index = HashIndex(Directory(storageDir));
@@ -413,6 +418,7 @@ class EdgeServer {
         }
         final stored = await _photos.store(part, name);
         await _index.add(hash, p.basename(stored.path));
+        onStored?.call(stored);
         return true;
       });
 
