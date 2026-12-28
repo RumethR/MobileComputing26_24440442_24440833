@@ -10,23 +10,22 @@ No physical iOS device was available to the team. The mobile client is developed
 
 ## Research question
 
-**How do chunk size, number of parallel connections, resumable transfer, deduplication and TLS affect the transfer time and reliability of backing up photos and videos from an iOS 15 client to a desktop edge node over a local Wi-Fi network?**
+**How do chunk size, number of parallel connections, resumable transfer and deduplication affect the transfer time and reliability of backing up photos and videos from an iOS 15 client to a desktop edge node over a local Wi-Fi network?**
 
 ### Sub-questions
 
 1. Which combination of chunk size and parallel connections gives the highest throughput?
 2. How much time and data does deduplication save on a repeat sync?
 3. How quickly, and at what data cost, does a transfer recover after the connection is cut?
-4. What overhead does TLS add in time, CPU and bytes on the wire?
-5. How much CPU and memory does the client use during a sync (measured on the simulator host, see Limitations)?
+4. How much CPU and memory does the client use during a sync (measured on the simulator host, see Limitations)?
 
 ## Objectives
 
 - O1. Build a mobile client and an edge node that transfer photos and videos intact, with date and location metadata preserved (EXIF for photos, container metadata for videos).
 - O2. Support chunked, resumable upload and hash-based deduplication.
-- O3. Support an optional TLS mode and a pairing token.
+- O3. Protect the edge node with a pairing code.
 - O4. Forward received photos from the edge node to Google Photos.
-- O5. Measure the five measures below and explain the results.
+- O5. Measure the four measures below and explain the results.
 
 ## Test environment
 
@@ -44,10 +43,9 @@ No physical iOS device was available to the team. The mobile client is developed
 | M1 | Throughput and total transfer time | MB/s, seconds | Phone and server logs | 1 | Relative comparisons valid; absolute values reflect the simulator host |
 | M2 | Sync time and bytes sent, first sync vs repeat sync (deduplication) | seconds, MB, files skipped | Phone and server logs | 2 | Bytes and photos skipped fully valid; times relative |
 | M3 | Resume time and bytes re-sent after a connection cut | seconds, bytes | Phone log, server log | 3 | Bytes re-sent fully valid; resume time relative |
-| M4 | Security overhead of TLS: time, CPU, bytes on the wire | seconds, %, bytes | Client profiler, Wireshark | 4 | Bytes on the wire fully valid; time and CPU reflect the simulator host |
-| M5 | Client resource use during sync: CPU, memory | %, MB | Xcode Instruments | 5 | Simulator host values only; not representative of an iPhone |
+| M4 | Client resource use during sync: CPU, memory | %, MB | Xcode Instruments | 4 | Simulator host values only; not representative of an iPhone |
 
-Energy use is not measured, because the simulator does not provide it. If a physical iOS device becomes available, energy can be added to M5.
+Energy use is not measured, because the simulator does not provide it. If a physical iOS device becomes available, energy can be added to M4.
 
 ## Experimental variables
 
@@ -55,7 +53,6 @@ Energy use is not measured, because the simulator does not provide it. If a phys
 |----------|--------|
 | Chunk size | to be fixed in pilot run (for example 256 KB, 1 MB, 4 MB) |
 | Parallel connections | 1, 2, 4 |
-| TLS | on, off |
 | Media set | 50, 200 and 500 photos with EXIF; plus a video set of several hundred MB in total (exact files fixed in the pilot run) |
 | Connection cut | Wi-Fi off or Network Link Conditioner on the simulator host |
 
@@ -70,7 +67,7 @@ The spec asks for at least two measured characteristics, explained well. Running
 | Primary | M1: throughput and total transfer time vs chunk size and parallel connections | Sub-question 1 | Chunk size {256 KB, 1 MB, 4 MB} × parallel connections {1, 2, 4}, fixed media set that includes large videos, 5 runs each (45 runs) |
 | Primary | M3: resume after a connection cut | Sub-question 3 | Cut the connection partway through a large file (a video); record time until the transfer resumes and bytes sent twice; compare resume against restarting the file from zero |
 | Secondary | M2: deduplication on a repeat sync | Sub-question 2 | First sync vs repeat sync of the same set (and a set with about half the photos already stored); record photos skipped, bytes sent and sync time |
-| Optional | M4 (TLS overhead), M5 (client CPU and memory) | Sub-questions 4 and 5 | Only if time allows after the above |
+| Optional | M4 (client CPU and memory) | Sub-question 4 | Only if time allows after the above |
 
 Why these:
 
