@@ -6,7 +6,7 @@ Author: Tihara Jayawickrama | Status: draft for review with Rumeth Randombage
 
 ```
  iPhone (iOS 15+)                 Edge node (desktop)                 Cloud
-+-------------------+  HTTP/TLS  +------------------------+  HTTPS  +----------------+
++-------------------+    HTTP    +------------------------+  HTTPS  +----------------+
 | Flutter mobile    | ---------> | Flutter desktop        | ------> | Google Photos  |
 | client            |   (LAN)    | edge node              |         | Library API    |
 |                   |            |                        |         +----------------+
@@ -36,8 +36,8 @@ Both clients live in one Flutter project (`mobile_app/`), with one entry point e
 | Hasher | SHA-256 of each photo or video, streamed so large videos are not loaded into memory |
 | Uploader | Single-file and chunked upload, resume from the server's next offset, 1/2/4 parallel files |
 | Sync planner | Fetch the manifest and skip photos the edge node already has |
-| Security option | Pairing token and TLS on/off |
-| Metrics | Timings, CPU, memory, energy; CSV output |
+| Security option | Pairing code, sent as a token with every request |
+| Metrics | Timings, bytes sent and retries for each file; CSV output |
 | Transfer settings | Sheet behind a gear icon in the header: upload mode (Auto / Always whole / Always chunked), chunk size (256 KB / 1 MB / 4 MB), parallel files (1 / 2 / 4). Saved with `shared_preferences`. Used to run experiments without rebuilding the app |
 
 ### Edge node 
@@ -49,7 +49,6 @@ Both clients live in one Flutter project (`mobile_app/`), with one entry point e
 | Integrity check | Compares received SHA-256 with the `X-Sha256` value; moves the file into place only if they match |
 | Chunk manager | Tracks the next expected offset per upload; assembles chunks into the final file |
 | Dedup index | Maps SHA-256 to stored file; serves the manifest |
-| TLS | Self-signed certificate, on/off switch |
 | Metrics log | One CSV row per transfer in `server_log.csv` |
 | Google Photos stage | OAuth desktop flow; upload bytes, then create media items; retry with backoff |
 | Desktop UI | Start/stop, LAN address, storage folder |
@@ -81,7 +80,7 @@ Endpoint paths, header names, constants and data models, so both sides use the s
 
 ## Security
 
-- Optional TLS with a self-signed certificate. The iPhone must be set to trust the certificate. iOS 15 supports TLS 1.2, so TLS 1.3 must not be required.
+- The phone and the edge node use plain HTTP, so the pairing code and the files are not encrypted on the local network. Use the app only on a trusted Wi-Fi network.
 - A pairing code on every request except the health check.
 - Google OAuth client secrets and tokens stay out of the repo (see `.gitignore`). Setup and storage: `google_photos.md`.
 

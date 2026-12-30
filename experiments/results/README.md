@@ -9,6 +9,6 @@
 | `server_log.csv` | Every upload the edge node received, trials and warm-ups included |
 | `m3_phone_log_trial_wrong_video.csv` | Five M3 trial runs with another video. Not counted |
 
-M1 has 15 runs: 5 of the 9 planned settings, 3 repeats each. M2 has 15 valid runs
+M1 has 15 runs: 5 settings, 3 repeats each. M2 has 15 valid runs
 and one that lost its connection and was repeated. M3 has 10 runs, cut at about
 54% of the video. Times are in UTC.

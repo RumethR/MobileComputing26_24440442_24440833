@@ -10,23 +10,21 @@ No physical iOS device was available to the team. The mobile client is developed
 
 ## Research question
 
-**How do chunk size, number of parallel connections, resumable transfer, deduplication and TLS affect the transfer time and reliability of backing up photos and videos from an iOS 15 client to a desktop edge node over a local Wi-Fi network?**
+**How do chunk size, number of parallel connections, resumable transfer and deduplication affect the transfer time and reliability of backing up photos and videos from an iOS 15 client to a desktop edge node over a local Wi-Fi network?**
 
 ### Sub-questions
 
 1. Which combination of chunk size and parallel connections gives the highest throughput?
 2. How much time and data does deduplication save on a repeat sync?
 3. How quickly, and at what data cost, does a transfer recover after the connection is cut?
-4. What overhead does TLS add in time, CPU and bytes on the wire?
-5. How much CPU and memory does the client use during a sync (measured on the simulator host, see Limitations)?
 
 ## Objectives
 
 - O1. Build a mobile client and an edge node that transfer photos and videos intact, with date and location metadata preserved (EXIF for photos, container metadata for videos).
 - O2. Support chunked, resumable upload and hash-based deduplication.
-- O3. Support an optional TLS mode and a pairing token.
+- O3. Protect the edge node with a pairing code.
 - O4. Forward received photos from the edge node to Google Photos.
-- O5. Measure the five measures below and explain the results.
+- O5. Measure the three measures below and explain the results.
 
 ## Test environment
 
@@ -44,33 +42,29 @@ No physical iOS device was available to the team. The mobile client is developed
 | M1 | Throughput and total transfer time | MB/s, seconds | Phone and server logs | 1 | Relative comparisons valid; absolute values reflect the simulator host |
 | M2 | Sync time and bytes sent, first sync vs repeat sync (deduplication) | seconds, MB, files skipped | Phone and server logs | 2 | Bytes and photos skipped fully valid; times relative |
 | M3 | Resume time and bytes re-sent after a connection cut | seconds, bytes | Phone log, server log | 3 | Bytes re-sent fully valid; resume time relative |
-| M4 | Security overhead of TLS: time, CPU, bytes on the wire | seconds, %, bytes | Client profiler, Wireshark | 4 | Bytes on the wire fully valid; time and CPU reflect the simulator host |
-| M5 | Client resource use during sync: CPU, memory | %, MB | Xcode Instruments | 5 | Simulator host values only; not representative of an iPhone |
 
-Energy use is not measured, because the simulator does not provide it. If a physical iOS device becomes available, energy can be added to M5.
+Energy use is not measured, because the simulator does not provide it.
 
 ## Experimental variables
 
 | Variable | Values |
 |----------|--------|
-| Chunk size | to be fixed in pilot run (for example 256 KB, 1 MB, 4 MB) |
+| Chunk size | 256 KB, 1 MB, 4 MB |
 | Parallel connections | 1, 2, 4 |
-| TLS | on, off |
-| Media set | 50, 200 and 500 photos with EXIF; plus a video set of several hundred MB in total (exact files fixed in the pilot run) |
-| Connection cut | Wi-Fi off or Network Link Conditioner on the simulator host |
+| Photos already stored on the edge node | none, half, all |
+| Connection cut | Firewall rule on the edge node that blocks the connection for about 20 seconds, at about 54% of the file; chunked and whole-file upload |
 
-## Reported measures (agreed scope)
+Media sets: 4 MOV videos (211.5 MB) for M1, 38 photos (JPEG and HEIC, 119.3 MB) for M2 and 1 MOV video (54.1 MB) for M3.
 
-Status: proposed 2026-12-15 by Rumeth Randombage, for review with Tihara Jayawickrama.
+## Experiments
 
-The spec asks for at least two measured characteristics, explained well. Running every measure above, for every variable, 5 times each, is more runs than we can analyse properly. So the report focuses on the measures below. The others stay in the Measures table, but we measure them only if time allows.
+The spec asks for at least two measured characteristics, explained well. The experiments below were run on 26 December 2026. The results are in `experiments/results/`.
 
 | Priority | Measure | Question it answers | Experiment |
 |----------|---------|---------------------|------------|
-| Primary | M1: throughput and total transfer time vs chunk size and parallel connections | Sub-question 1 | Chunk size {256 KB, 1 MB, 4 MB} × parallel connections {1, 2, 4}, fixed media set that includes large videos, 5 runs each (45 runs) |
-| Primary | M3: resume after a connection cut | Sub-question 3 | Cut the connection partway through a large file (a video); record time until the transfer resumes and bytes sent twice; compare resume against restarting the file from zero |
-| Secondary | M2: deduplication on a repeat sync | Sub-question 2 | First sync vs repeat sync of the same set (and a set with about half the photos already stored); record photos skipped, bytes sent and sync time |
-| Optional | M4 (TLS overhead), M5 (client CPU and memory) | Sub-questions 4 and 5 | Only if time allows after the above |
+| Primary | M1: throughput and total transfer time vs chunk size and parallel connections | Sub-question 1 | Five combinations: 256 KB with 1 and 4 connections, 1 MB with 2 connections, 4 MB with 1 and 4 connections. Same 4 videos, 3 runs each (15 runs) |
+| Primary | M3: resume after a connection cut | Sub-question 3 | Cut the connection partway through a video; record time until the transfer resumes and bytes sent twice; compare resume against restarting the file from zero. 1 MB chunks, 1 connection, 5 runs each (10 runs) |
+| Secondary | M2: deduplication on a repeat sync | Sub-question 2 | First sync vs repeat sync of the same 38 photos, and a sync with half of them already stored; record photos skipped, bytes sent and sync time. 1 MB chunks, 1 connection, 5 runs each (15 runs) |
 
 Why these:
 
@@ -80,8 +74,8 @@ Why these:
 
 ## Method
 
-- Configurations are set on the phone in the Transfer settings sheet (upload mode, chunk size, parallel files), so no rebuild is needed between runs. M1 uses Always chunked. M3 compares Always chunked (resume) against Always whole (restart from zero).
-- Every configuration runs 5 times.
+- An experiment version of the phone app (branch `evaluation-metrics`) did the runs automatically. It set the upload mode, chunk size and parallel files for each run. M1 uses Always chunked. M3 compares Always chunked (resume) against Always whole (restart from zero).
+- M1 has 3 runs of each configuration. M2 and M3 have 5.
 - Raw results are saved as CSV in `experiments/results/`. Every phone log row carries the settings in use (`mode`, `chunk_size`, `parallel`; see `api.md`, Phone metrics log), so rows from a wrongly configured run can be found and removed.
 - Phone-side and server-side logs are merged by request ID.
 - Results are reported as mean and spread per configuration.
@@ -89,8 +83,9 @@ Why these:
 
 ## Limitations
 
-- **No physical iOS device.** The mobile client was developed and tested in the Xcode iOS Simulator. Client-side measurements (CPU, memory, throughput) therefore reflect the host Mac and its network connection, not an iPhone 6s/7-class device, and energy use could not be measured. Server-side measures (bytes received, bytes re-sent, resume behaviour, integrity) and relative comparisons between configurations remain valid, but absolute performance on a real older iPhone is not claimed.
-- **Simulator photo library.** The simulator's library is not a real camera roll. Metadata preservation is checked with test photos and videos added to the simulator, and not with files captured by a real iPhone camera.
+- **No physical iOS device.** The mobile client was developed and tested in the Xcode iOS Simulator. Client-side measurements (times and throughput) therefore reflect the host Mac and its network connection, not an iPhone 6s/7-class device, and energy use could not be measured. Server-side measures (bytes received, bytes re-sent, resume behaviour, integrity) and relative comparisons between configurations remain valid, but absolute performance on a real older iPhone is not claimed.
+- **Simulator photo library.** The simulator's library is not a real camera roll. The runs used photos and videos added to the simulator. Every file in the valid runs arrived with the correct hash, but the metadata was not checked separately.
+- **Few combinations.** M1 compares five combinations of chunk size and connections, with 3 runs each. Another combination could be faster.
 - **Local Wi-Fi only.** No internet-path or mobile-data testing.
 - **Environment dependence.** Results depend on the Wi-Fi router, the Mac and the desktop machine.
 - **Google Photos upload excluded.** Its time depends on Google's service and the internet connection, so it is not part of the transfer measures.

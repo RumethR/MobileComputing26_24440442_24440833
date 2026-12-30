@@ -2,7 +2,7 @@
 
 Author: Tihara Jayawickrama | Status: draft for review with Rumeth Randombage
 
-Base URL: `http(s)://<edge-node-lan-ip>:5000`
+Base URL: `http://<edge-node-lan-ip>:5000`
 
 ## Conventions
 
@@ -45,6 +45,8 @@ Response `200`:
 ```json
 { "status": "ok", "version": "0.1", "tls": false }
 ```
+
+The connection is plain HTTP, so `tls` is always `false`.
 
 ### POST /v1/photos
 
@@ -126,6 +128,8 @@ The edge node appends one row per completed or failed transfer to `server_log.cs
 request_id,upload_id,filename,bytes,chunk_size,started_utc,ended_utc,verified,tls,bytes_received
 ```
 
+The `tls` column is always `false`. It stays in the log so that the format matches the results already saved.
+
 `upload_id` and `chunk_size` are empty for single-file uploads (`POST /v1/photos`), so the row also shows which upload path was used. `chunk_size` comes from the `POST /v1/uploads` body.
 
 `bytes_received` is every byte that arrived, counting repeats, so `bytes_received - bytes` is the bytes sent twice (M3), measured on the edge node. For a whole-file upload it equals `bytes`, and every attempt has its own row. The re-sent bytes for Always whole are therefore the sum of `bytes_received` over all rows of one `request_id`, minus the file size.
@@ -153,5 +157,4 @@ request_id,filename,bytes,mode,chunk_size,parallel,started_utc,ended_utc,result,
 
 1. Parallel uploads: one connection per file, chunks of one file in order (as written above).
 2. Which files use `POST /v1/photos` and which use chunked upload. Proposal: a phone setting (see `architecture.md`, Transfer settings). In Auto, send whole below 8 MB and in chunks at 8 MB and above, which puts most videos on the chunked path. Always whole and Always chunked force one path; M1 uses Always chunked so chunk sizes can be compared.
-3. How the phone trusts the self-signed certificate on iOS 15 when TLS is on.
-4. Whether the phone can read original bytes from the library on iOS 15 without re-encoding: photos with EXIF, and videos without transcoding.
+3. Whether the phone can read original bytes from the library on iOS 15 without re-encoding: photos with EXIF, and videos without transcoding.
